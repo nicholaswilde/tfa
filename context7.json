@@ -1,0 +1,8 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "tfa",
+  "description": "A CLI two-factor authentication (2FA / TOTP) application",
+  "folders": [
+    "docs"
+  ]
+}
