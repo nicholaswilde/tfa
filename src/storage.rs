@@ -609,6 +609,8 @@ impl AgeStore {
     }
 
     /// Resolve recipients for encrypting the credentials store
+    #[allow(deprecated)]
+    // ponytail: keep classic x25519/ssh recipient compatibility for existing keys -> add age::pq support
     pub fn resolve_recipients(&self) -> Result<Vec<Box<dyn Recipient + Send>>> {
         let mut recipients: Vec<Box<dyn Recipient + Send>> = Vec::new();
 
@@ -1007,6 +1009,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn test_age_store_lifecycle_with_generated_identity() {
         let dir = tempdir().unwrap();
         let store_path = dir.path().join("credentials.age");
@@ -1050,6 +1053,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn test_age_store_with_configured_recipients() {
         let dir = tempdir().unwrap();
         let store_path = dir.path().join("credentials.age");

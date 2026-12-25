@@ -481,6 +481,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn test_migrate_file_to_age_and_reverse_integration() {
         let dir = tempdir().unwrap();
         let file_path = dir.path().join("credentials.json");
