@@ -1464,7 +1464,7 @@ mod tests {
         let banner = server_handle.join().unwrap();
         assert!(banner.contains("WARNING:"));
         assert!(banner.contains(&format!("Local:   http://localhost:{port}/#t={token}")));
-        assert!(banner.contains(&format!("Remote:  http://")));
+        assert!(banner.contains("Remote:  http://"));
         assert!(banner.contains(&format!(":{port}/#t={token}")));
     }
 }
