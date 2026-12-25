@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -16,14 +17,14 @@ pub const KEYRING_SERVICE: &str = "tfa";
 pub const KEYRING_AUTH_KEY: &str = "__tfa_master_password__";
 
 /// Record containing the salt and Argon2 derived hash for master password verification.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct PasswordHashRecord {
     pub salt: String, // Base64 encoded 16-byte salt
     pub hash: String, // Base64 encoded 32-byte Argon2 hash
 }
 
 /// Active session cache indicating an unlocked state and last access time.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct SessionCache {
     pub unlocked_at: u64,
     pub last_accessed: u64,
@@ -35,17 +36,17 @@ pub fn create_password_record(passphrase: &str) -> Result<PasswordHashRecord> {
     if passphrase.is_empty() {
         bail!("Password cannot be empty");
     }
-    let mut salt = [0u8; 16];
-    rand::fill(&mut salt);
-    let mut key = [0u8; 32];
+    let mut salt = Zeroizing::new([0u8; 16]);
+    rand::fill(&mut *salt);
+    let mut key = Zeroizing::new([0u8; 32]);
     let argon2 = Argon2::default();
     argon2
-        .hash_password_into(passphrase.as_bytes(), &salt, &mut key)
+        .hash_password_into(passphrase.as_bytes(), &*salt, &mut *key)
         .map_err(|e| anyhow!("Argon2 derivation failed: {e}"))?;
 
     Ok(PasswordHashRecord {
-        salt: Base64::encode_string(&salt),
-        hash: Base64::encode_string(&key),
+        salt: Base64::encode_string(&*salt),
+        hash: Base64::encode_string(&*key),
     })
 }
 
@@ -54,20 +55,20 @@ pub fn verify_password(passphrase: &str, record: &PasswordHashRecord) -> bool {
     if passphrase.is_empty() {
         return false;
     }
-    let Ok(salt) = Base64::decode_vec(&record.salt) else {
+    let Ok(salt) = Base64::decode_vec(&record.salt).map(Zeroizing::new) else {
         return false;
     };
-    let Ok(expected_key) = Base64::decode_vec(&record.hash) else {
+    let Ok(expected_key) = Base64::decode_vec(&record.hash).map(Zeroizing::new) else {
         return false;
     };
     if salt.len() != 16 || expected_key.len() != 32 {
         return false;
     }
 
-    let mut key = [0u8; 32];
+    let mut key = Zeroizing::new([0u8; 32]);
     let argon2 = Argon2::default();
     if argon2
-        .hash_password_into(passphrase.as_bytes(), &salt, &mut key)
+        .hash_password_into(passphrase.as_bytes(), &salt, &mut *key)
         .is_err()
     {
         return false;
@@ -182,7 +183,7 @@ fn current_timestamp() -> u64 {
 
 /// Save password record to keyring if available, and write to auth file with 0600 permissions.
 pub fn save_password_record(record: &PasswordHashRecord) -> Result<()> {
-    let json_str = serde_json::to_string(record)?;
+    let json_str = Zeroizing::new(serde_json::to_string(record)?);
 
     // If explicit TFA_AUTH_FILE is set (e.g. during testing or headless override), isolate to file
     if std::env::var("TFA_AUTH_FILE").is_ok() {
@@ -207,7 +208,7 @@ pub fn get_password_record() -> Result<Option<PasswordHashRecord>> {
     if std::env::var("TFA_AUTH_FILE").is_ok() {
         let path = auth_file_path();
         if path.is_file() {
-            let content = fs::read_to_string(&path)?;
+            let content = Zeroizing::new(fs::read_to_string(&path)?);
             let record: PasswordHashRecord = serde_json::from_str(&content)?;
             return Ok(Some(record));
         }
@@ -216,7 +217,7 @@ pub fn get_password_record() -> Result<Option<PasswordHashRecord>> {
 
     // 1. Try keyring
     if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_AUTH_KEY) {
-        if let Ok(secret) = entry.get_password() {
+        if let Ok(secret) = entry.get_password().map(Zeroizing::new) {
             if let Ok(record) = serde_json::from_str::<PasswordHashRecord>(&secret) {
                 return Ok(Some(record));
             }
@@ -226,7 +227,7 @@ pub fn get_password_record() -> Result<Option<PasswordHashRecord>> {
     // 2. Try file fallback
     let path = auth_file_path();
     if path.is_file() {
-        let content = fs::read_to_string(&path)?;
+        let content = Zeroizing::new(fs::read_to_string(&path)?);
         let record: PasswordHashRecord = serde_json::from_str(&content)?;
         return Ok(Some(record));
     }
@@ -243,7 +244,7 @@ pub fn delete_password_record() -> Result<()> {
     }
     let path = auth_file_path();
     if path.exists() {
-        let _ = fs::remove_file(path);
+        let _ = crate::scrub::scrub_file(&path);
     }
     Ok(())
 }
@@ -281,7 +282,7 @@ pub fn is_session_unlocked(expected_token: &str, timeout_secs: u64) -> bool {
     if !path.is_file() {
         return false;
     }
-    let content = match fs::read_to_string(&path) {
+    let content = match fs::read_to_string(&path).map(Zeroizing::new) {
         Ok(c) => c,
         Err(_) => return false,
     };
@@ -291,14 +292,14 @@ pub fn is_session_unlocked(expected_token: &str, timeout_secs: u64) -> bool {
     };
 
     if session.auth_token != expected_token {
-        let _ = fs::remove_file(&path);
+        let _ = crate::scrub::scrub_file(&path);
         return false;
     }
 
     let now = current_timestamp();
     if now < session.last_accessed {
         // Clock tampering or skew
-        let _ = fs::remove_file(&path);
+        let _ = crate::scrub::scrub_file(&path);
         return false;
     }
 
@@ -306,13 +307,13 @@ pub fn is_session_unlocked(expected_token: &str, timeout_secs: u64) -> bool {
     if elapsed < timeout_secs {
         // Still valid! Refresh last_accessed timestamp (sliding window)
         session.last_accessed = now;
-        if let Ok(updated_json) = serde_json::to_string(&session) {
+        if let Ok(updated_json) = serde_json::to_string(&session).map(Zeroizing::new) {
             let _ = write_secure_file(&path, &updated_json);
         }
         true
     } else {
         // Session expired
-        let _ = fs::remove_file(&path);
+        let _ = crate::scrub::scrub_file(&path);
         false
     }
 }
@@ -326,7 +327,7 @@ pub fn record_unlock(auth_token: &str) -> Result<()> {
         auth_token: auth_token.to_string(),
     };
     let path = session_file_path();
-    let json = serde_json::to_string(&session)?;
+    let json = Zeroizing::new(serde_json::to_string(&session)?);
     write_secure_file(&path, &json)?;
     Ok(())
 }
@@ -335,7 +336,7 @@ pub fn record_unlock(auth_token: &str) -> Result<()> {
 pub fn clear_session() -> Result<()> {
     let path = session_file_path();
     if path.exists() {
-        fs::remove_file(path)?;
+        crate::scrub::scrub_file(&path)?;
     }
     Ok(())
 }
@@ -349,7 +350,7 @@ pub fn session_status(expected_token: &str, timeout_secs: u64) -> Option<u64> {
     if !path.is_file() {
         return None;
     }
-    let content = fs::read_to_string(&path).ok()?;
+    let content = fs::read_to_string(&path).ok().map(Zeroizing::new)?;
     let session: SessionCache = serde_json::from_str(&content).ok()?;
 
     if session.auth_token != expected_token {

@@ -28,6 +28,7 @@ When executed without a command (`tfa`), it runs the default command (`list`, or
 | `import` | Import accounts from backup, migration URI, or JSON | `tfa import backup.enc` |
 | `migrate` | In-memory migration between storage backends (`keyring`, `file`, `age`) | `tfa migrate --from keyring --to age` |
 | `delete` (`del`, `rm`, `remove`) | Remove an account secret (interactive fuzzy search if omitted) | `tfa delete [account]` |
+| `scrub` (`shred`) | Securely overwrite and delete a credentials storage or backup file | `tfa scrub [path] [--passes <n>] [--force]` |
 | `rename` (`ren`) | Rename an account (manual or auto-clean) or batch rename accounts | `tfa rename <old> [new] [-b] [-s <sep>] [--dry-run]` |
 | `move` (`mv`) | Relocate an account to a different namespace | `tfa move <account> --to <target_ns>` |
 | `password` (`pwd`, `pw`) | Manage master password protection and session unlock caching (`add`, `remove`, `lock`, `unlock`, `status`) | `tfa password status` |

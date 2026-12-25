@@ -1,8 +1,9 @@
 use anyhow::{bail, Result};
 use serde_json::Value;
 use std::collections::HashMap;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Zeroize, ZeroizeOnDrop)]
 pub struct ImportItem {
     pub account: String,
     pub secret: String,
@@ -634,6 +635,15 @@ pub enum ResolvedImportAction {
 #[derive(Default)]
 pub struct ImportCollisionTracker {
     assigned: HashMap<String, String>,
+}
+
+impl Drop for ImportCollisionTracker {
+    fn drop(&mut self) {
+        for (mut k, mut v) in self.assigned.drain() {
+            k.zeroize();
+            v.zeroize();
+        }
+    }
 }
 
 impl ImportCollisionTracker {

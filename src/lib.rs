@@ -2,6 +2,7 @@ use anyhow::Context;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
 
 pub mod aegis;
 pub mod audit;
@@ -18,6 +19,7 @@ pub mod import;
 pub mod migrate;
 pub mod namespace;
 pub mod qr;
+pub mod scrub;
 pub mod storage;
 pub mod totp;
 pub mod twofas;
@@ -39,6 +41,7 @@ pub use import::{
 };
 pub use migrate::MigrateBackend;
 pub use namespace::NamespaceStore;
+pub use scrub::{scrub_file, scrub_file_with_passes, ScrubReport};
 pub use storage::{AccountStore, AgeStore, AutoStore, FileStore, KeyringStore};
 pub use totp::TfaTotp;
 
@@ -1640,9 +1643,9 @@ pub fn run_app(
                 }
             }
 
-            let plain_payload = export::format_export_payload(&map, format)?;
+            let plain_payload = Zeroizing::new(export::format_export_payload(&map, format)?);
             let output_str = if unencrypted {
-                plain_payload
+                plain_payload.to_string()
             } else if let Some(gpg_opt) = gpg {
                 let recipient = match gpg_opt {
                     Some(fp) => {
@@ -1752,22 +1755,31 @@ pub fn run_app(
 
             let raw_data = if backup::is_encrypted_backup(&content) {
                 let pass = get_passphrase(password, false)?;
-                let decrypted = backup::decrypt_backup(&content, &pass)?;
-                String::from_utf8(decrypted).context("Decrypted backup is not valid UTF-8")?
+                let mut decrypted = Zeroizing::new(backup::decrypt_backup(&content, &pass)?);
+                Zeroizing::new(
+                    String::from_utf8(std::mem::take(&mut *decrypted))
+                        .context("Decrypted backup is not valid UTF-8")?,
+                )
             } else if twofas::is_encrypted_2fas_backup(&content) {
                 let pass = get_passphrase(password, false)?;
-                twofas::decrypt_2fas_backup(&content, &pass)?
+                Zeroizing::new(twofas::decrypt_2fas_backup(&content, &pass)?)
             } else if aegis::is_encrypted_aegis_backup(&content) {
                 let pass = get_passphrase(password, false)?;
-                aegis::decrypt_aegis_backup(&content, &pass)?
+                Zeroizing::new(aegis::decrypt_aegis_backup(&content, &pass)?)
             } else if ente::is_encrypted_ente_backup(&content) {
                 let pass = get_passphrase(password, false)?;
-                ente::decrypt_ente_backup(&content, &pass)?
+                Zeroizing::new(ente::decrypt_ente_backup(&content, &pass)?)
             } else if backup::is_gpg_backup(&content) {
-                let decrypted = backup::decrypt_backup_gpg(&content, Some(&resolved_cfg.gpg_bin))?;
-                String::from_utf8(decrypted).context("Decrypted GPG backup is not valid UTF-8")?
+                let mut decrypted = Zeroizing::new(backup::decrypt_backup_gpg(
+                    &content,
+                    Some(&resolved_cfg.gpg_bin),
+                )?);
+                Zeroizing::new(
+                    String::from_utf8(std::mem::take(&mut *decrypted))
+                        .context("Decrypted GPG backup is not valid UTF-8")?,
+                )
             } else {
-                content
+                Zeroizing::new(content)
             };
 
             let items = import::parse_import_payload(&raw_data)?;
@@ -1986,20 +1998,91 @@ pub fn run_app(
                 out_writer,
             )?;
         }
+        Some(Commands::Scrub {
+            path,
+            passes,
+            force,
+        }) => {
+            if passes == 0 {
+                anyhow::bail!("Scrub passes must be at least 1");
+            }
+            let target = if let Some(p) = path {
+                p
+            } else {
+                match resolved_cfg.storage {
+                    StorageBackend::File => FileStore::default_path()?,
+                    StorageBackend::Age => AgeStore::default_path()?,
+                    StorageBackend::Auto => {
+                        let file_path = FileStore::default_path()?;
+                        let age_path = AgeStore::default_path()?;
+                        if file_path.exists() {
+                            file_path
+                        } else if age_path.exists() {
+                            age_path
+                        } else {
+                            anyhow::bail!(
+                                "No local credentials file found to scrub (checked '{}' and '{}')",
+                                file_path.display(),
+                                age_path.display()
+                            );
+                        }
+                    }
+                    StorageBackend::Keyring => {
+                        anyhow::bail!(
+                            "Keyring storage backend has no local credentials file to scrub. Pass an explicit file path to scrub a backup file."
+                        );
+                    }
+                }
+            };
+            scrub::validate_scrub_target(&target)?;
+            if !force {
+                #[cfg(test)]
+                {
+                    if std::env::var("TFA_TEST_INTERACTIVE").is_err() {
+                        anyhow::bail!("Cannot scrub file without --force in non-interactive mode");
+                    }
+                }
+                if !io::stdin().is_terminal() {
+                    anyhow::bail!("Cannot scrub file without --force in non-interactive mode");
+                }
+                eprint!(
+                    "Are you sure you want to permanently scrub and delete '{}'? (y/N): ",
+                    target.display()
+                );
+                let mut input = String::new();
+                io::stdin().read_line(&mut input)?;
+                if !input.trim().eq_ignore_ascii_case("y") {
+                    writeln!(out_writer, "Scrub cancelled.")?;
+                    return Ok(());
+                }
+            }
+            let report = scrub::scrub_file_with_passes(&target, passes)?;
+            writeln!(
+                out_writer,
+                "Scrubbed '{}' ({} bytes overwritten with {} random pass(es) + 1 zero pass) and removed.",
+                report.path.display(),
+                report.bytes_scrubbed,
+                report.random_passes
+            )?;
+        }
         None => unreachable!("Default command handled above"),
     }
     Ok(())
 }
 
-fn get_password(password: Option<String>, confirm: bool, prompt: &str) -> anyhow::Result<String> {
-    if let Some(p) = password {
+fn get_password(
+    password: Option<String>,
+    confirm: bool,
+    prompt: &str,
+) -> anyhow::Result<Zeroizing<String>> {
+    if let Some(p) = password.map(Zeroizing::new) {
         if p.is_empty() {
             anyhow::bail!("Password cannot be empty");
         }
         return Ok(p);
     }
 
-    if let Ok(env_pass) = std::env::var("TFA_PASSWORD") {
+    if let Ok(env_pass) = std::env::var("TFA_PASSWORD").map(Zeroizing::new) {
         if !env_pass.is_empty() {
             return Ok(env_pass);
         }
@@ -2016,14 +2099,14 @@ fn get_password(password: Option<String>, confirm: bool, prompt: &str) -> anyhow
         anyhow::bail!("Password is required in non-interactive environment");
     }
 
-    let pass = rpassword::prompt_password(prompt)?;
+    let pass = Zeroizing::new(rpassword::prompt_password(prompt)?);
     if pass.is_empty() {
         anyhow::bail!("Password cannot be empty");
     }
 
     if confirm {
-        let confirm_pass = rpassword::prompt_password("Confirm master password: ")?;
-        if pass != confirm_pass {
+        let confirm_pass = Zeroizing::new(rpassword::prompt_password("Confirm master password: ")?);
+        if *pass != *confirm_pass {
             anyhow::bail!("Passwords do not match");
         }
     }
@@ -2052,7 +2135,7 @@ fn ensure_unlocked(timeout: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn get_passphrase(password: Option<String>, confirm: bool) -> anyhow::Result<String> {
+fn get_passphrase(password: Option<String>, confirm: bool) -> anyhow::Result<Zeroizing<String>> {
     get_password(password, confirm, "Enter master passphrase: ")
 }
 
@@ -2075,7 +2158,7 @@ pub fn run() -> anyhow::Result<()> {
         DispatchingClipboard::new(resolved_cfg.clipboard, resolved_cfg.clip_command.clone());
 
     if let Some(secs) = cli.internal_clear_clipboard {
-        let mut expected = String::new();
+        let mut expected = Zeroizing::new(String::new());
         let _ = io::stdin().read_to_string(&mut expected);
         if secs > 0 {
             std::thread::sleep(std::time::Duration::from_secs(secs));
@@ -4950,7 +5033,7 @@ light: true
         // Environment variable
         std::env::set_var("TFA_PASSWORD", "secret_env_pass");
         let pass = get_password(None, false, "prompt").unwrap();
-        assert_eq!(pass, "secret_env_pass");
+        assert_eq!(pass.as_str(), "secret_env_pass");
         std::env::remove_var("TFA_PASSWORD");
 
         // Non-interactive without env variable
@@ -7468,5 +7551,185 @@ light: true
         // 4. Conflicting arguments fail at clap parsing
         let cli_conflict = Cli::try_parse_from(["tfa", "qr", "github", "--all"]);
         assert!(cli_conflict.is_err());
+    }
+
+    #[test]
+    fn test_zeroize_on_drop_bounds_and_runtime_clearing() {
+        use zeroize::{Zeroize, ZeroizeOnDrop};
+
+        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+
+        assert_zeroize_on_drop::<auth::PasswordHashRecord>();
+        assert_zeroize_on_drop::<auth::SessionCache>();
+        assert_zeroize_on_drop::<import::ImportItem>();
+        assert_zeroize_on_drop::<cli::AccountDetails>();
+        assert_zeroize_on_drop::<totp::TfaHotp>();
+        assert_zeroize_on_drop::<totp_rs::Secret>();
+        assert_zeroize_on_drop::<storage::SecretMap>();
+        assert_zeroize_on_drop::<Zeroizing<String>>();
+        assert_zeroize_on_drop::<Zeroizing<Vec<u8>>>();
+
+        let mut rec = auth::PasswordHashRecord {
+            salt: "c2FsdA==".to_string(),
+            hash: "aGFzaA==".to_string(),
+        };
+        rec.zeroize();
+        assert!(rec.salt.is_empty());
+        assert!(rec.hash.is_empty());
+
+        let mut session = auth::SessionCache {
+            unlocked_at: 100,
+            last_accessed: 200,
+            auth_token: "token-value".to_string(),
+        };
+        session.zeroize();
+        assert_eq!(session.unlocked_at, 0);
+        assert_eq!(session.last_accessed, 0);
+        assert!(session.auth_token.is_empty());
+
+        let mut item = import::ImportItem {
+            account: "github".to_string(),
+            secret: "JBSWY3DPEHPK3PXP".to_string(),
+        };
+        item.zeroize();
+        assert!(item.account.is_empty());
+        assert!(item.secret.is_empty());
+
+        let mut details = cli::AccountDetails {
+            account: "github".to_string(),
+            account_type: "totp".to_string(),
+            digits: 6,
+            algorithm: "SHA1".to_string(),
+            secret: "JBSWY3DPEHPK3PXP".to_string(),
+            period: Some(30),
+            counter: None,
+            prefix: Some("1234".to_string()),
+            live_code: "123456".to_string(),
+            ttl: Some(15),
+        };
+        details.zeroize();
+        assert!(details.secret.is_empty());
+        assert!(details.live_code.is_empty());
+        assert!(details.prefix.is_none());
+
+        let mut key = Zeroizing::new([0x42u8; 32]);
+        key.zeroize();
+        assert!(key.iter().all(|&b| b == 0));
+
+        let mut map = storage::SecretMap::from_iter([("github".to_string(), "SECRET".to_string())]);
+        map.zeroize();
+        assert!(map.is_empty());
+    }
+
+    #[test]
+    fn test_cli_parse_scrub_and_shred_alias() {
+        let cli = Cli::try_parse_from(["tfa", "scrub", "backup.enc", "--passes", "3", "--force"])
+            .unwrap();
+        match cli.command {
+            Some(Commands::Scrub {
+                path,
+                passes,
+                force,
+            }) => {
+                assert_eq!(path, Some(PathBuf::from("backup.enc")));
+                assert_eq!(passes, 3);
+                assert!(force);
+            }
+            _ => panic!("Expected Commands::Scrub"),
+        }
+
+        let alias_cli = Cli::try_parse_from(["tfa", "shred", "--force"]).unwrap();
+        match alias_cli.command {
+            Some(Commands::Scrub {
+                path,
+                passes,
+                force,
+            }) => {
+                assert!(path.is_none());
+                assert_eq!(passes, 1);
+                assert!(force);
+            }
+            _ => panic!("Expected Commands::Scrub via shred alias"),
+        }
+    }
+
+    #[test]
+    fn test_run_app_scrub_explicit_file_and_force_guard() {
+        let store = MemoryStore::new();
+        let cb = MockClipboard::default();
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("vault.json");
+        std::fs::write(&target, b"{\"github\":\"JBSWY3DPEHPK3PXP\"}").unwrap();
+
+        // Without --force fails in non-interactive mode and keeps file
+        let mut out_err = Vec::new();
+        let cli_no_force = Cli::try_parse_from(["tfa", "scrub", target.to_str().unwrap()]).unwrap();
+        let err = run_app(cli_no_force, &store, &cb, &mut out_err).unwrap_err();
+        assert!(err.to_string().contains("--force"));
+        assert!(target.exists());
+
+        // With --force scrubs and removes file
+        let mut out_ok = Vec::new();
+        let cli_force = Cli::try_parse_from([
+            "tfa",
+            "scrub",
+            target.to_str().unwrap(),
+            "--passes",
+            "2",
+            "--force",
+        ])
+        .unwrap();
+        run_app(cli_force, &store, &cb, &mut out_ok).unwrap();
+        assert!(!target.exists());
+        let output = String::from_utf8(out_ok).unwrap();
+        assert!(output.contains("Scrubbed"));
+        assert!(output.contains("2 random pass(es) + 1 zero pass"));
+    }
+
+    #[test]
+    fn test_run_app_scrub_storage_backends() {
+        let _guard = TEST_ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_xdg = std::env::var_os("XDG_DATA_HOME");
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("XDG_DATA_HOME", dir.path());
+
+        let result = std::panic::catch_unwind(|| {
+            let store = MemoryStore::new();
+            let cb = MockClipboard::default();
+
+            let data_dir = dir.path().join("tfa");
+            std::fs::create_dir_all(&data_dir).unwrap();
+
+            // File backend
+            let file_creds = data_dir.join("credentials.json");
+            std::fs::write(&file_creds, b"{\"a\":\"SECRET\"}").unwrap();
+            let mut out_file = Vec::new();
+            let cli_file =
+                Cli::try_parse_from(["tfa", "--storage", "file", "scrub", "--force"]).unwrap();
+            run_app(cli_file, &store, &cb, &mut out_file).unwrap();
+            assert!(!file_creds.exists());
+
+            // Age backend
+            let age_creds = data_dir.join("credentials.age");
+            std::fs::write(&age_creds, b"age-encrypted-bytes").unwrap();
+            let mut out_age = Vec::new();
+            let cli_age =
+                Cli::try_parse_from(["tfa", "--storage", "age", "scrub", "--force"]).unwrap();
+            run_app(cli_age, &store, &cb, &mut out_age).unwrap();
+            assert!(!age_creds.exists());
+
+            // Keyring backend without explicit path errors clearly
+            let mut out_kr = Vec::new();
+            let cli_kr =
+                Cli::try_parse_from(["tfa", "--storage", "keyring", "scrub", "--force"]).unwrap();
+            let err = run_app(cli_kr, &store, &cb, &mut out_kr).unwrap_err();
+            assert!(err.to_string().contains("Keyring storage backend"));
+        });
+
+        match prev_xdg {
+            Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+            None => std::env::remove_var("XDG_DATA_HOME"),
+        }
+        result.unwrap();
     }
 }

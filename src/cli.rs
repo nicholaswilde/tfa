@@ -3,6 +3,7 @@ use clap_complete::engine::ArgValueCandidates;
 pub use clap_complete::Shell;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::clipboard::ClipboardProvider;
 use crate::completions;
@@ -541,6 +542,18 @@ pub enum Commands {
         #[arg(short, long, env = "TFA_WEB_PORT")]
         port: Option<u16>,
     },
+    /// Securely overwrite and delete a credentials storage or backup file
+    #[command(alias = "shred")]
+    Scrub {
+        /// File path to securely scrub (defaults to active credentials storage file)
+        path: Option<PathBuf>,
+        /// Number of cryptographic random overwrite passes before final zero pass
+        #[arg(short, long, default_value_t = 1)]
+        passes: u8,
+        /// Skip confirmation prompt (required in non-interactive mode)
+        #[arg(short, long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand, Debug, Clone)]
@@ -653,7 +666,7 @@ pub struct GenerateResult {
     pub counter: Option<u64>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Zeroize, ZeroizeOnDrop)]
 pub struct AccountDetails {
     pub account: String,
     #[serde(rename = "type")]

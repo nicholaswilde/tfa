@@ -8,6 +8,7 @@ use base64ct::{Base64, Encoding};
 use serde::{Deserialize, Serialize};
 use std::io::{IsTerminal, Write};
 use std::process::{Command, Stdio};
+use zeroize::Zeroizing;
 
 #[cfg(test)]
 pub(crate) static GPG_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -60,13 +61,13 @@ pub fn encrypt_backup(data: &[u8], passphrase: &str) -> Result<String> {
     rand::fill(&mut salt);
     rand::fill(&mut nonce_bytes);
 
-    let mut key = [0u8; 32];
+    let mut key = Zeroizing::new([0u8; 32]);
     let argon2 = Argon2::default();
     argon2
-        .hash_password_into(passphrase.as_bytes(), &salt, &mut key)
+        .hash_password_into(passphrase.as_bytes(), &salt, &mut *key)
         .map_err(|e| anyhow!("Argon2 key derivation failed: {e}"))?;
 
-    let cipher = Aes256Gcm::new_from_slice(&key)
+    let cipher = Aes256Gcm::new_from_slice(&*key)
         .map_err(|e| anyhow!("Failed initializing AES-256-GCM cipher: {e}"))?;
     let nonce = Nonce::from(nonce_bytes);
     let ciphertext_bytes = cipher
@@ -110,13 +111,13 @@ pub fn decrypt_backup(json_str: &str, passphrase: &str) -> Result<Vec<u8>> {
         bail!("Invalid nonce length (expected 12 bytes)");
     }
 
-    let mut key = [0u8; 32];
+    let mut key = Zeroizing::new([0u8; 32]);
     let argon2 = Argon2::default();
     argon2
-        .hash_password_into(passphrase.as_bytes(), &salt, &mut key)
+        .hash_password_into(passphrase.as_bytes(), &salt, &mut *key)
         .map_err(|e| anyhow!("Argon2 key derivation failed: {e}"))?;
 
-    let cipher = Aes256Gcm::new_from_slice(&key)
+    let cipher = Aes256Gcm::new_from_slice(&*key)
         .map_err(|e| anyhow!("Failed initializing AES-256-GCM cipher: {e}"))?;
     let nonce =
         Nonce::try_from(nonce_bytes.as_slice()).map_err(|e| anyhow!("Invalid nonce: {e}"))?;

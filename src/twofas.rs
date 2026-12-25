@@ -2,6 +2,7 @@ use anyhow::{anyhow, bail, Result};
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use crate::import::ImportItem;
 
@@ -91,11 +92,11 @@ pub fn decrypt_2fas_backup(input: &str, passphrase: &str) -> Result<String> {
         bail!("Invalid 2FAS ciphertext length: too short to contain authentication tag");
     }
 
-    let mut key = [0u8; 32];
-    pbkdf2::pbkdf2_hmac::<sha2_v10::Sha256>(passphrase.as_bytes(), &salt, 10_000, &mut key);
+    let mut key = Zeroizing::new([0u8; 32]);
+    pbkdf2::pbkdf2_hmac::<sha2_v10::Sha256>(passphrase.as_bytes(), &salt, 10_000, &mut *key);
 
     use aes_gcm::aead::{Aead, KeyInit};
-    let cipher = aes_gcm::Aes256Gcm::new_from_slice(&key)
+    let cipher = aes_gcm::Aes256Gcm::new_from_slice(&*key)
         .map_err(|e| anyhow!("Failed initializing AES-256-GCM cipher: {e}"))?;
     let nonce = aes_gcm::Nonce::try_from(iv.as_slice())
         .map_err(|_| anyhow!("Invalid 2FAS nonce length"))?;

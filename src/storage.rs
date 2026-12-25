@@ -2,10 +2,12 @@ use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 #[cfg(test)]
 use std::sync::Mutex;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use age::secrecy::SecretString;
 use age::{Identity, Recipient};
@@ -22,11 +24,62 @@ pub trait AccountStore {
     fn delete_account(&self, account: &str) -> Result<()>;
 }
 
+/// Map of account names to secrets that zeroizes all entries on drop.
+pub(crate) struct SecretMap(HashMap<String, String>);
+
+impl Zeroize for SecretMap {
+    fn zeroize(&mut self) {
+        for (mut k, mut v) in self.0.drain() {
+            k.zeroize();
+            v.zeroize();
+        }
+    }
+}
+
+impl Drop for SecretMap {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+impl ZeroizeOnDrop for SecretMap {}
+
+impl FromIterator<(String, String)> for SecretMap {
+    fn from_iter<T: IntoIterator<Item = (String, String)>>(iter: T) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl Deref for SecretMap {
+    type Target = HashMap<String, String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for SecretMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 /// In-memory storage for unit testing and headless environments
 #[cfg(test)]
 #[derive(Default)]
 pub struct MemoryStore {
     data: Mutex<HashMap<String, String>>,
+}
+
+#[cfg(test)]
+impl Drop for MemoryStore {
+    fn drop(&mut self) {
+        let mut lock = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        for (mut k, mut v) in lock.drain() {
+            k.zeroize();
+            v.zeroize();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -60,10 +113,12 @@ impl AccountStore for MemoryStore {
 
     fn delete_account(&self, account: &str) -> Result<()> {
         let mut lock = self.data.lock().unwrap();
-        if lock.remove(account).is_none() {
+        if let Some(mut old) = lock.remove(account) {
+            old.zeroize();
+            Ok(())
+        } else {
             bail!("Account '{account}' not found");
         }
-        Ok(())
     }
 }
 
@@ -114,13 +169,13 @@ impl FileStore {
         bail!("Unable to determine user data directory (HOME / XDG_DATA_HOME / LOCALAPPDATA / USERPROFILE not set)");
     }
 
-    fn load(&self) -> Result<HashMap<String, String>> {
+    fn load(&self) -> Result<SecretMap> {
         if !self.path.exists() {
-            return Ok(HashMap::new());
+            return Ok(SecretMap(HashMap::new()));
         }
-        let content = std::fs::read_to_string(&self.path)?;
+        let content = Zeroizing::new(std::fs::read_to_string(&self.path)?);
         let map: HashMap<String, String> = serde_json::from_str(&content).unwrap_or_default();
-        Ok(map)
+        Ok(SecretMap(map))
     }
 
     fn save(&self, data: &HashMap<String, String>) -> Result<()> {
@@ -131,7 +186,7 @@ impl FileStore {
                 let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
             }
         }
-        let json = serde_json::to_string_pretty(data)?;
+        let json = Zeroizing::new(serde_json::to_string_pretty(data)?);
         let mut options = OpenOptions::new();
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -170,10 +225,12 @@ impl AccountStore for FileStore {
 
     fn delete_account(&self, account: &str) -> Result<()> {
         let mut data = self.load()?;
-        if data.remove(account).is_none() {
+        if let Some(mut old) = data.remove(account) {
+            old.zeroize();
+            self.save(&data)
+        } else {
             bail!("Account '{account}' not found in file store");
         }
-        self.save(&data)
     }
 }
 
@@ -495,7 +552,7 @@ impl AgeStore {
         let mut identities: Vec<Box<dyn Identity>> = Vec::new();
 
         // 1. Direct key content in TFA_AGE_KEY environment variable
-        if let Ok(raw_key) = std::env::var("TFA_AGE_KEY") {
+        if let Ok(raw_key) = std::env::var("TFA_AGE_KEY").map(Zeroizing::new) {
             let trimmed = raw_key.trim();
             if !trimmed.is_empty() {
                 if let Ok(x_id) = age::x25519::Identity::from_str(trimmed) {
@@ -582,8 +639,10 @@ impl AgeStore {
 
     /// Load identities from a single file path (age key file or SSH private key)
     fn load_identities_from_path(path: &Path) -> Result<Vec<Box<dyn Identity>>> {
-        let content = std::fs::read_to_string(path)
-            .with_context(|| format!("Failed to read key file '{}'", path.display()))?;
+        let content = Zeroizing::new(
+            std::fs::read_to_string(path)
+                .with_context(|| format!("Failed to read key file '{}'", path.display()))?,
+        );
 
         let mut list: Vec<Box<dyn Identity>> = Vec::new();
 
@@ -641,7 +700,7 @@ impl AgeStore {
         // 2. Derive recipient from explicit age key_file if specified
         if let Some(ref path) = self.key_file {
             if path.exists() {
-                if let Ok(content) = std::fs::read_to_string(path) {
+                if let Ok(content) = std::fs::read_to_string(path).map(Zeroizing::new) {
                     for line in content.lines() {
                         let trimmed = line.trim();
                         if let Some(stripped) = trimmed.strip_prefix("# public key:") {
@@ -723,7 +782,7 @@ impl AgeStore {
         // 5. Derive recipient from candidate key files (sops keys, age keys, etc.)
         for candidate in Self::candidate_key_paths() {
             if candidate.is_file() {
-                if let Ok(content) = std::fs::read_to_string(&candidate) {
+                if let Ok(content) = std::fs::read_to_string(&candidate).map(Zeroizing::new) {
                     for line in content.lines() {
                         let trimmed = line.trim();
                         if let Some(stripped) = trimmed.strip_prefix("# public key:") {
@@ -764,16 +823,16 @@ impl AgeStore {
         )
     }
 
-    fn load(&self) -> Result<HashMap<String, String>> {
+    fn load(&self) -> Result<SecretMap> {
         if !self.path.exists() {
-            return Ok(HashMap::new());
+            return Ok(SecretMap(HashMap::new()));
         }
 
         let encrypted_bytes = std::fs::read(&self.path)
             .with_context(|| format!("Failed to read age store file '{}'", self.path.display()))?;
 
         if encrypted_bytes.is_empty() {
-            return Ok(HashMap::new());
+            return Ok(SecretMap(HashMap::new()));
         }
 
         let identities = self.resolve_identities()?;
@@ -785,12 +844,12 @@ impl AgeStore {
             .decrypt(id_refs.into_iter())
             .context("Failed to decrypt age store with available identities")?;
 
-        let mut decrypted_bytes = Vec::new();
+        let mut decrypted_bytes = Zeroizing::new(Vec::new());
         reader.read_to_end(&mut decrypted_bytes)?;
 
         let map: HashMap<String, String> =
             serde_json::from_slice(&decrypted_bytes).unwrap_or_default();
-        Ok(map)
+        Ok(SecretMap(map))
     }
 
     fn save(&self, data: &HashMap<String, String>) -> Result<()> {
@@ -808,7 +867,7 @@ impl AgeStore {
         let encryptor = age::Encryptor::with_recipients(rec_refs.into_iter())
             .context("Failed to create age encryptor with resolved recipients")?;
 
-        let json = serde_json::to_string_pretty(data)?;
+        let json = Zeroizing::new(serde_json::to_string_pretty(data)?);
         let mut encrypted_output = Vec::new();
         let mut writer = encryptor
             .wrap_output(&mut encrypted_output)
@@ -855,10 +914,12 @@ impl AccountStore for AgeStore {
 
     fn delete_account(&self, account: &str) -> Result<()> {
         let mut data = self.load()?;
-        if data.remove(account).is_none() {
+        if let Some(mut old) = data.remove(account) {
+            old.zeroize();
+            self.save(&data)
+        } else {
             bail!("Account '{account}' not found in age store");
         }
-        self.save(&data)
     }
 }
 

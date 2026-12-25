@@ -4,6 +4,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use crate::import::ImportItem;
 
@@ -46,7 +47,7 @@ pub fn decrypt_aegis_backup(input: &str, passphrase: &str) -> Result<String> {
         .and_then(|s| s.as_array())
         .ok_or_else(|| anyhow!("Missing or invalid slots in Aegis header"))?;
 
-    let mut master_key = None;
+    let mut master_key: Option<Zeroizing<Vec<u8>>> = None;
     for slot in slots {
         if slot.get("type").and_then(|t| t.as_i64()) != Some(1) {
             continue;
@@ -80,12 +81,12 @@ pub fn decrypt_aegis_backup(input: &str, passphrase: &str) -> Result<String> {
             Err(_) => continue,
         };
 
-        let mut derived_key = [0u8; 32];
-        if scrypt::scrypt(passphrase.as_bytes(), &salt, &params, &mut derived_key).is_err() {
+        let mut derived_key = Zeroizing::new([0u8; 32]);
+        if scrypt::scrypt(passphrase.as_bytes(), &salt, &params, &mut *derived_key).is_err() {
             continue;
         }
 
-        let key_cipher = match Aes256Gcm::new_from_slice(&derived_key) {
+        let key_cipher = match Aes256Gcm::new_from_slice(&*derived_key) {
             Ok(c) => c,
             Err(_) => continue,
         };
@@ -129,7 +130,7 @@ pub fn decrypt_aegis_backup(input: &str, passphrase: &str) -> Result<String> {
         };
 
         if let Ok(decrypted) = key_cipher.decrypt(&nonce, ct.as_slice()) {
-            master_key = Some(decrypted);
+            master_key = Some(Zeroizing::new(decrypted));
             break;
         }
     }
@@ -168,7 +169,7 @@ pub fn decrypt_aegis_backup(input: &str, passphrase: &str) -> Result<String> {
         .map_err(|e| anyhow!("Failed decoding Aegis db ciphertext: {e}"))?;
     db_ct.extend_from_slice(&tag_bytes);
 
-    let db_cipher = Aes256Gcm::new_from_slice(&master_key)
+    let db_cipher = Aes256Gcm::new_from_slice(master_key.as_slice())
         .map_err(|e| anyhow!("Failed initializing AES-256-GCM cipher for db: {e}"))?;
     let nonce = aes_gcm::Nonce::try_from(nonce_bytes.as_slice())
         .map_err(|_| anyhow!("Invalid Aegis db nonce length"))?;

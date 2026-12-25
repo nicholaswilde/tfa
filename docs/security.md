@@ -129,3 +129,19 @@ tfa doctor --json
 # Query custom NTP server:
 tfa doctor --ntp-server time.cloudflare.com
 ```
+
+## :broom: In-Memory Zeroization & File Scrubbing
+
+`tfa` integrates the `zeroize` crate (and enables `zeroize` features on `totp-rs`, `aes-gcm`, and `argon2`) so master passwords, derived encryption keys, decrypted vault buffers, age key material, and secret-bearing structs are wiped from RAM when dropped.
+
+To securely remove a credentials storage file or backup file from disk, use `tfa scrub` (alias: `shred`). It overwrites regular files with CSPRNG random bytes followed by a zero pass, truncates the file, and unlinks it. Symlinks and directories are rejected.
+
+```bash
+# Scrub active local credentials storage file (file or age backend):
+tfa scrub --storage file --force
+
+# Scrub a specific backup file with 3 random passes before final zero pass:
+tfa scrub backup.enc --passes 3 --force
+```
+
+> **Note:** On SSDs with wear leveling or copy-on-write filesystems (Btrfs, ZFS, APFS), in-place overwriting is best-effort defense-in-depth and cannot guarantee erasure of previously relocated blocks. Auth record and session cache removals also use `scrub_file`.

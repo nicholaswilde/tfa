@@ -5,6 +5,7 @@ use chacha20poly1305::aead::Aead as ChaChaAead;
 use chacha20poly1305::{KeyInit as ChaChaKeyInit, XChaCha20Poly1305, XNonce};
 use crypto_secretstream::{Header, Key, PullStream};
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 /// Check if a string payload is an encrypted Ente Auth export.
 pub fn is_encrypted_ente_backup(input: &str) -> bool {
@@ -64,9 +65,9 @@ pub fn decrypt_ente_backup(input: &str, passphrase: &str) -> Result<String> {
         .map_err(|e| anyhow!("Invalid Argon2 parameters: {e}"))?;
     let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
 
-    let mut key = [0u8; 32];
+    let mut key = Zeroizing::new([0u8; 32]);
     argon2
-        .hash_password_into(passphrase.as_bytes(), &salt, &mut key)
+        .hash_password_into(passphrase.as_bytes(), &salt, &mut *key)
         .map_err(|e| anyhow!("Argon2 key derivation failed: {e}"))?;
 
     let enc_data_b64 = val
@@ -101,9 +102,9 @@ pub fn decrypt_ente_backup(input: &str, passphrase: &str) -> Result<String> {
             Key::try_from(key.as_slice()),
         ) {
             let mut pull_stream = PullStream::init(header, &key_obj);
-            let mut buf = enc_data.clone();
-            if pull_stream.pull(&mut buf, &[]).is_ok() {
-                if let Ok(plaintext) = String::from_utf8(buf) {
+            let mut buf = Zeroizing::new(enc_data.clone());
+            if pull_stream.pull(&mut *buf, &[]).is_ok() {
+                if let Ok(plaintext) = String::from_utf8(std::mem::take(&mut *buf)) {
                     return Ok(plaintext);
                 }
             }
@@ -112,10 +113,13 @@ pub fn decrypt_ente_backup(input: &str, passphrase: &str) -> Result<String> {
 
     // 2. Try XChaCha20-Poly1305 AEAD
     if enc_nonce.len() == 24 {
-        if let Ok(cipher) = XChaCha20Poly1305::new_from_slice(&key) {
+        if let Ok(cipher) = XChaCha20Poly1305::new_from_slice(&*key) {
             let nonce = XNonce::from_slice(enc_nonce.as_slice());
-            if let Ok(dec) = cipher.decrypt(nonce, enc_data.as_slice()) {
-                if let Ok(plaintext) = String::from_utf8(dec) {
+            if let Ok(mut dec) = cipher
+                .decrypt(nonce, enc_data.as_slice())
+                .map(Zeroizing::new)
+            {
+                if let Ok(plaintext) = String::from_utf8(std::mem::take(&mut *dec)) {
                     return Ok(plaintext);
                 }
             }
@@ -127,11 +131,14 @@ pub fn decrypt_ente_backup(input: &str, passphrase: &str) -> Result<String> {
         use aes_gcm::aead::{Aead, KeyInit};
         use aes_gcm::Aes256Gcm;
         if let (Ok(cipher), Ok(nonce)) = (
-            Aes256Gcm::new_from_slice(&key),
+            Aes256Gcm::new_from_slice(&*key),
             aes_gcm::Nonce::try_from(enc_nonce.as_slice()),
         ) {
-            if let Ok(dec) = cipher.decrypt(&nonce, enc_data.as_slice()) {
-                if let Ok(plaintext) = String::from_utf8(dec) {
+            if let Ok(mut dec) = cipher
+                .decrypt(&nonce, enc_data.as_slice())
+                .map(Zeroizing::new)
+            {
+                if let Ok(plaintext) = String::from_utf8(std::mem::take(&mut *dec)) {
                     return Ok(plaintext);
                 }
             }

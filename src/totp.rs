@@ -4,6 +4,7 @@ use hmac::{Hmac, Mac};
 use sha1::Sha1;
 use sha2::{Sha256, Sha512};
 use totp_rs::{Algorithm, Builder, Secret, Totp};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// Resolve effective Unix timestamp from optional explicit timestamp and relative skew in seconds
 pub fn resolve_effective_time(at: Option<u64>, skew: Option<i64>) -> Result<Option<u64>> {
@@ -38,7 +39,7 @@ pub fn generate_hotp(
     }
 
     let counter_bytes = counter.to_be_bytes();
-    let hash: Vec<u8> = match algorithm {
+    let hash = Zeroizing::new(match algorithm {
         Algorithm::SHA1 | Algorithm::Steam => {
             let mut mac = <Hmac<Sha1>>::new_from_slice(secret)
                 .map_err(|e| anyhow::anyhow!("HMAC-SHA1 init error: {e}"))?;
@@ -63,7 +64,7 @@ pub fn generate_hotp(
             mac.update(&counter_bytes);
             mac.finalize().into_bytes().to_vec()
         }
-    };
+    });
 
     let offset = (hash[hash.len() - 1] & 0x0f) as usize;
     if offset + 4 > hash.len() {
@@ -80,12 +81,13 @@ pub fn generate_hotp(
     Ok(format!("{:0width$}", code, width = digits as usize))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Zeroize, ZeroizeOnDrop)]
 pub struct TfaHotp {
     pub account: String,
     pub secret: Secret,
     pub counter: u64,
     pub digits: u8,
+    #[zeroize(skip)]
     pub algorithm: Algorithm,
     pub issuer: Option<String>,
 }
@@ -134,14 +136,17 @@ impl TfaHotp {
             }
         }
 
-        let raw_secret =
-            secret_opt.ok_or_else(|| anyhow::anyhow!("Missing secret parameter in OTPAuth URL"))?;
-        let clean_secret: String = raw_secret
-            .chars()
-            .filter(|c| !c.is_whitespace() && *c != '-' && *c != '=')
-            .collect::<String>()
-            .to_uppercase();
-        let secret = Secret::try_from_base32(clean_secret)
+        let raw_secret = Zeroizing::new(
+            secret_opt.ok_or_else(|| anyhow::anyhow!("Missing secret parameter in OTPAuth URL"))?,
+        );
+        let clean_secret = Zeroizing::new(
+            raw_secret
+                .chars()
+                .filter(|c| !c.is_whitespace() && *c != '-' && *c != '=')
+                .collect::<String>()
+                .to_uppercase(),
+        );
+        let secret = Secret::try_from_base32(clean_secret.as_str())
             .map_err(|e| anyhow::anyhow!("Invalid base32 secret: {e}"))?;
 
         let path = u.path().trim_start_matches('/');
@@ -280,13 +285,15 @@ impl TfaTotp {
                 }
                 h
             } else {
-                let clean_secret: String = input
-                    .chars()
-                    .filter(|c| !c.is_whitespace() && *c != '-' && *c != '=')
-                    .collect::<String>()
-                    .to_uppercase();
+                let clean_secret = Zeroizing::new(
+                    input
+                        .chars()
+                        .filter(|c| !c.is_whitespace() && *c != '-' && *c != '=')
+                        .collect::<String>()
+                        .to_uppercase(),
+                );
 
-                let secret = Secret::try_from_base32(clean_secret)
+                let secret = Secret::try_from_base32(clean_secret.as_str())
                     .map_err(|e| anyhow::anyhow!("Invalid base32 secret: {e}"))?;
 
                 TfaHotp {
@@ -317,17 +324,19 @@ impl TfaTotp {
 
         // 2. Otherwise build TOTP (supports standard RFC 6238 and Steam Guard)
         let base_totp = if input.starts_with("otpauth://") {
-            let normalized = normalize_otpauth_url(input);
+            let normalized = Zeroizing::new(normalize_otpauth_url(input));
             Totp::from_url_unchecked(&normalized)
                 .map_err(|e| anyhow::anyhow!("Invalid OTPAuth URL: {e}"))?
         } else {
-            let clean_secret: String = input
-                .chars()
-                .filter(|c| !c.is_whitespace() && *c != '-' && *c != '=')
-                .collect::<String>()
-                .to_uppercase();
+            let clean_secret = Zeroizing::new(
+                input
+                    .chars()
+                    .filter(|c| !c.is_whitespace() && *c != '-' && *c != '=')
+                    .collect::<String>()
+                    .to_uppercase(),
+            );
 
-            let secret = Secret::try_from_base32(clean_secret)
+            let secret = Secret::try_from_base32(clean_secret.as_str())
                 .map_err(|e| anyhow::anyhow!("Invalid base32 secret: {e}"))?;
 
             Builder::new()
