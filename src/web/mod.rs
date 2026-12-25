@@ -890,6 +890,8 @@ where
         while !accept_stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((mut stream, _peer)) => {
+                    // macOS/BSD inherit O_NONBLOCK from the listener; reset so IO_TIMEOUT governs reads/writes.
+                    let _ = stream.set_nonblocking(false);
                     let prev = active_conns.fetch_add(1, Ordering::AcqRel);
                     if prev >= MAX_CONNECTIONS {
                         active_conns.fetch_sub(1, Ordering::AcqRel);
@@ -899,6 +901,7 @@ where
                             "too many concurrent connections",
                         )
                         .write_to(&mut stream);
+                        let _ = stream.shutdown(std::net::Shutdown::Write);
                         continue;
                     }
 
@@ -931,6 +934,7 @@ where
                             Err(err_resp) => err_resp,
                         };
                         let _ = response.write_to(&mut stream);
+                        let _ = stream.shutdown(std::net::Shutdown::Write);
                     });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1466,5 +1470,35 @@ mod tests {
         assert!(banner.contains(&format!("Local:   http://localhost:{port}/#t={token}")));
         assert!(banner.contains("Remote:  http://"));
         assert!(banner.contains(&format!(":{port}/#t={token}")));
+    }
+
+    #[test]
+    fn test_web_delayed_and_chunked_request_succeeds() {
+        let cfg = WebServerConfig {
+            port: 0,
+            ..Default::default()
+        };
+        with_test_server(sample_store(), cfg, |addr, _token, host| {
+            let mut stream = TcpStream::connect(addr).expect("connect to test server");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+
+            thread::sleep(Duration::from_millis(40));
+            stream.write_all(b"GET /api/health HTTP/1.1\r\n").unwrap();
+            stream.flush().unwrap();
+
+            thread::sleep(Duration::from_millis(20));
+            stream
+                .write_all(format!("Host: {host}\r\n\r\n").as_bytes())
+                .unwrap();
+            stream.flush().unwrap();
+
+            let mut buf = Vec::new();
+            stream.read_to_end(&mut buf).unwrap();
+            let text = String::from_utf8(buf).expect("valid utf8 response");
+            assert!(text.starts_with("HTTP/1.1 200 OK\r\n"));
+            assert!(text.contains("\"status\":\"ok\""));
+        });
     }
 }
