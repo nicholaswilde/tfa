@@ -176,6 +176,6 @@ tasks:
       - ./scripts/release.sh {{.CLI_ARGS}}
 
   release:summary:
-    desc: Generate categorized release notes and update draft release (./scripts/release_summary.py)
+    desc: Generate categorized release notes and update GitHub release (scripts/release_summary.py)
     cmds:
-      - ./scripts/release_summary.py {{.CLI_ARGS}}
+      - uv run scripts/release_summary.py {{.CLI_ARGS}}
