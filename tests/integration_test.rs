@@ -231,3 +231,127 @@ fn test_integration_import_canonical_labeling_dedup_and_auto_suffixing() {
     assert!(ow_str.contains("Updated account 'GitLab:bob@example.com'"));
     assert!(ow_str.contains("Summary: 0 imported, 1 updated, 0 skipped."));
 }
+
+#[test]
+fn test_integration_web_dashboard_end_to_end() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::thread;
+    use std::time::Duration;
+    use tfa::web::{serve_web_dashboard_until, WebAccountsResponse, WebServerConfig};
+
+    let temp_dir = tempfile::tempdir().expect("create temp dir");
+    let store_path = temp_dir.path().join("credentials.json");
+    let store = FileStore::new(store_path);
+    store
+        .set_secret("github", "JBSWY3DPEHPK3PXP")
+        .expect("seed github");
+    store
+        .set_secret("work:aws", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+        .expect("seed work:aws");
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_clone = Arc::clone(&stop);
+    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+    let cfg = WebServerConfig {
+        port: 0,
+        initial_namespace: "default".to_string(),
+        all_namespaces: false,
+        version: "0.1.18".to_string(),
+        ..Default::default()
+    };
+
+    let handle = thread::spawn(move || {
+        let mut out = Vec::new();
+        serve_web_dashboard_until(&store, cfg, &mut out, stop_clone, |addr, token| {
+            let _ = ready_tx.send((addr, token));
+        })
+        .expect("web dashboard exits cleanly");
+        String::from_utf8(out).expect("utf8 banner")
+    });
+
+    let (addr, token) = ready_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("server ready");
+    let host = format!("localhost:{}", addr.port());
+
+    let http_call = |req: String| -> (u16, String, String) {
+        let mut stream = TcpStream::connect(addr).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream.write_all(req.as_bytes()).expect("write request");
+        stream.flush().expect("flush");
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).expect("read response");
+        let text = String::from_utf8(buf).expect("utf8 response");
+        let (head, body) = text.split_once("\r\n\r\n").expect("split head/body");
+        let status: u16 = head
+            .lines()
+            .next()
+            .expect("status line")
+            .split_whitespace()
+            .nth(1)
+            .expect("status code")
+            .parse()
+            .expect("parse status");
+        (status, head.to_string(), body.to_string())
+    };
+
+    // 1. Exchange bootstrap token for session cookie
+    let auth_body = format!(r#"{{"token":"{token}"}}"#);
+    let (status, headers, _) = http_call(format!(
+        "POST /api/auth HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{auth_body}",
+        auth_body.len()
+    ));
+    assert_eq!(status, 200);
+    let cookie = headers
+        .lines()
+        .find(|l| l.to_ascii_lowercase().starts_with("set-cookie:"))
+        .expect("set-cookie header")
+        .split_once(':')
+        .expect("cookie colon")
+        .1
+        .trim()
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .to_string();
+
+    // 2. Fetch default namespace accounts
+    let (status, _, body) = http_call(format!(
+        "GET /api/accounts HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\n\r\n"
+    ));
+    assert_eq!(status, 200);
+    assert!(!body.contains("JBSWY3DPEHPK3PXP"));
+    let default_resp: WebAccountsResponse = serde_json::from_str(&body).expect("parse accounts");
+    assert_eq!(default_resp.accounts.len(), 1);
+    assert_eq!(default_resp.accounts[0].account, "github");
+    assert_eq!(default_resp.namespaces, vec!["default", "work"]);
+
+    // 3. Switch namespace filter to work
+    let (status, _, body) = http_call(format!(
+        "GET /api/accounts?namespace=work HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\n\r\n"
+    ));
+    assert_eq!(status, 200);
+    assert!(!body.contains("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"));
+    let work_resp: WebAccountsResponse = serde_json::from_str(&body).expect("parse work");
+    assert_eq!(work_resp.accounts.len(), 1);
+    assert_eq!(work_resp.accounts[0].account, "aws");
+
+    // 4. Fetch QR SVG for work:aws
+    let (status, headers, body) = http_call(format!(
+        "GET /api/qr?namespace=work&account=aws HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\n\r\n"
+    ));
+    assert_eq!(status, 200);
+    assert!(headers.to_ascii_lowercase().contains("image/svg+xml"));
+    assert!(body.contains("<svg"));
+    assert!(body.contains("<path"));
+
+    // 5. Clean shutdown
+    stop.store(true, Ordering::Relaxed);
+    let banner = handle.join().expect("join server");
+    assert!(banner.contains(&format!("http://localhost:{}/#t={token}", addr.port())));
+}

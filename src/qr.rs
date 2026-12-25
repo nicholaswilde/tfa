@@ -98,6 +98,29 @@ pub fn render_migration_terminal_qrs(uris: &[String], invert: bool) -> Result<St
     Ok(out)
 }
 
+/// Render a text string as a self-contained SVG QR code with a 4-module quiet zone.
+pub fn render_svg_qr(text: &str) -> Result<String> {
+    let qr = QrCode::encode_text(text, QrCodeEcc::Medium)
+        .map_err(|e| anyhow::anyhow!("Failed to encode QR code: {e:?}"))?;
+
+    let size = qr.size();
+    let border = 4;
+    let dim = size + border * 2;
+    let mut path = String::new();
+
+    for y in 0..size {
+        for x in 0..size {
+            if qr.get_module(x, y) {
+                path.push_str(&format!("M{},{}h1v1h-1z", x + border, y + border));
+            }
+        }
+    }
+
+    Ok(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {dim} {dim}\" role=\"img\" aria-label=\"Account QR code\" shape-rendering=\"crispEdges\"><rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/><path d=\"{path}\" fill=\"#11111b\"/></svg>"
+    ))
+}
+
 /// Scan and decode the first QR code found in an image file (PNG, JPEG, etc.).
 pub fn scan_qr_from_image(path: &Path) -> Result<String> {
     let img = image::open(path)
@@ -204,5 +227,21 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("No QR code detected"));
+    }
+
+    #[test]
+    fn test_render_svg_qr_structure_and_quiet_zone() {
+        let uri = "otpauth://totp/tfa:alice?secret=JBSWY3DPEHPK3PXP&issuer=tfa";
+        let qr = QrCode::encode_text(uri, QrCodeEcc::Medium).unwrap();
+        let expected_dim = qr.size() + 8;
+
+        let svg = render_svg_qr(uri).unwrap();
+        assert!(svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+        assert!(svg.contains(&format!("viewBox=\"0 0 {expected_dim} {expected_dim}\"")));
+        assert!(svg.contains("fill=\"#ffffff\""));
+        assert!(svg.contains("<path d=\"M"));
+        assert!(svg.contains("fill=\"#11111b\"/></svg>"));
+        // Verify quiet zone offset (no dark module at coordinate 0,0)
+        assert!(!svg.contains("M0,0h1v1h-1z"));
     }
 }

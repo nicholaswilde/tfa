@@ -22,6 +22,7 @@ When executed without a command (`tfa`), it runs the default command (`list`, or
 | `qr` | Render account or batch migration QR code for mobile scanning | `tfa qr [account] [--all] [--light]` |
 | `list` (`ls`) | List all configured accounts | `tfa list [--codes] [--json]` |
 | `status` | Live overview of all accounts and tokens | `tfa status [--json]` |
+| `web` (`dashboard`, `dash`, `hub`, `serve`, `ui`) | Launch local read-only web dashboard showing live tokens | `tfa web [--host 127.0.0.1] [--port 4420]` |
 | `show` | Display account parameters, raw secret, or live OTP code | `tfa show github [-r] [-t] [--json]` |
 | `export` | Export accounts to encrypted backup or stdout (JSON, OTPAuth, YAML) | `tfa export [--format <json|otpauth|yaml>] [file]` |
 | `import` | Import accounts from backup, migration URI, or JSON | `tfa import backup.enc` |
@@ -264,6 +265,38 @@ $ tfa status --json
     "ttl": 25
   }
 ]
+```
+
+## :globe_with_meridians: Web Dashboard
+
+Serve a local, read-only browser dashboard strictly bound to `127.0.0.1` (loopback) with live TOTP/HOTP/Steam codes, countdown bars, click-to-copy, search, namespace filtering, and server-rendered QR code modals:
+
+```bash
+# Start on default port 4420 (loopback only)
+tfa web
+
+# Aliases: dashboard, dash, hub, serve, ui
+tfa dashboard --port 5050
+
+# Opt in to remote/LAN binding (plaintext HTTP — use VPN or TLS proxy)
+tfa web --host 0.0.0.0 --port 4420
+# alias: --bind
+tfa web --bind 0.0.0.0
+
+# Start scoped to a namespace or showing all namespaces
+tfa -n work web
+tfa -A web
+```
+
+The server prints a one-time URL containing a `#t=<token>` fragment (configurable via `TFA_WEB_HOST` / `TFA_WEB_PORT` / `TFA_WEB_ALL_NAMESPACES`, or `web_host` / `web_port` / `web_all_namespaces` / `[web]` in your config file). Opening the URL exchanges the fragment token for an `HttpOnly`, `SameSite=Strict` session cookie and strips `#t=` from the address bar. In default loopback mode, requests strictly require loopback `Host` and `Origin` headers; when bound to a non-loopback address (`--host`/`--bind`), `Origin` must match `Host` and `Sec-Fetch-Site: cross-site` is always rejected.
+
+> **Security note:** `tfa web` serves unencrypted HTTP. When binding to `0.0.0.0` or a LAN IP, only expose it over a trusted network, VPN (e.g., Tailscale/WireGuard), or behind a TLS reverse proxy.
+
+To access the loopback-bound dashboard running on a remote machine over SSH, forward the same port locally so `Origin` matches:
+
+```bash
+ssh -L 4420:localhost:4420 user@remote-host
+tfa web --port 4420
 ```
 
 ## :card_index_dividers: Multi-Namespace Support

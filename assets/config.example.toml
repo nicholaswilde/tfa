@@ -81,7 +81,7 @@
 # default_namespace = "default"
 
 # Default command executed when tfa is invoked without arguments.
-# Options include: "list", "status", "watch all"
+# Options include: "list", "status", "watch all", "web"
 # Env: TFA_DEFAULT_COMMAND
 # default_command = "list"
 
@@ -112,6 +112,10 @@
 # CLI: -s, --separator <sep> | Env: TFA_RENAME_SEPARATOR
 # rename_separator = "-"
 
+# Custom NTP server used by `tfa doctor` for clock drift checks.
+# CLI: --ntp-server <host> | Env: TFA_NTP_SERVER
+# ntp_server = "pool.ntp.org"
+
 # -----------------------------------------------------------------------------
 # Master Password Protection
 # -----------------------------------------------------------------------------
@@ -125,10 +129,26 @@
 # password_timeout = 300
 
 # -----------------------------------------------------------------------------
+# Web Dashboard
+# -----------------------------------------------------------------------------
+
+# Host/IP address for the local web dashboard (default: "127.0.0.1"; use "0.0.0.0" for remote access).
+# CLI: -H, --host, --bind <addr> | Env: TFA_WEB_HOST
+# web_host = "127.0.0.1"
+
+# Port for the local web dashboard (default: 4420; 0 for random available port).
+# CLI: -p, --port <port> | Env: TFA_WEB_PORT
+# web_port = 4420
+
+# Show accounts across all namespaces by default when launching the web dashboard.
+# CLI: -A, --all-namespaces | Env: TFA_WEB_ALL_NAMESPACES
+# web_all_namespaces = false
+
+# -----------------------------------------------------------------------------
 # Nested Table Syntax Alternative
 # -----------------------------------------------------------------------------
-# Alternatively, password protection and clipboard timeout may be configured
-# using nested tables (omit flat 'password' and 'clipboard_timeout' above):
+# Alternatively, password protection, clipboard timeout, and web dashboard
+# settings may be configured using nested tables (omit flat keys above):
 #
 #   [password]
 #   enabled = false
@@ -137,3 +157,8 @@
 #   [clipboard_timeout]
 #   enabled = true
 #   timeout = 30
+#
+#   [web]
+#   host = "127.0.0.1"
+#   port = 4420
+#   all_namespaces = false

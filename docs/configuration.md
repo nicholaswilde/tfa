@@ -13,10 +13,10 @@ cp config.example.toml ~/.config/tfa/config.toml
 
 Settings resolve in strict hierarchical precedence order (highest to lowest):
 
-1. **Command Line Arguments** (e.g. `--storage`, `--age-key`, `--ssh-key`, `--gpg`, `--clipboard`, `--clip-command`, `--clear-after`, `--no-clear`, `--namespace`, `--digits`, `--period`, `--algorithm`, `--copy`, `--light`, `--separator`)
-2. **Environment Variables** (e.g. `TFA_STORAGE`, `TFA_AGE_KEY`, `TFA_AGE_KEY_FILE`, `TFA_SSH_KEY`, `TFA_SSH_KEY_FILE`, `TFA_AGE_SSH_KEY`, `TFA_AGE_RECIPIENTS`, `TFA_AGE_PASSPHRASE`, `TFA_GPG_FINGERPRINT`, `TFA_GPG_RECIPIENT`, `TFA_GPG_KEY`, `TFA_GPG_BIN`, `TFA_CLIPBOARD`, `TFA_CLIP_COMMAND`, `TFA_CLIPBOARD_TIMEOUT`, `TFA_CLIPBOARD_CLEAR`, `TFA_NAMESPACE`, `TFA_CONFIG`, `TFA_DEFAULT_COMMAND`, `TFA_DIGITS`, `TFA_PERIOD`, `TFA_STEP`, `TFA_ALGORITHM`, `TFA_AUTO_COPY`, `TFA_LIGHT`, `TFA_RENAME_SEPARATOR`, `TFA_PASSWORD_ENABLED`, `TFA_PASSWORD_TIMEOUT`, `TFA_PASSWORD`, `TFA_SECRET`, `TOTP_TOKEN`, `TFA_AUTH_FILE`, `TFA_SESSION_FILE`)
+1. **Command Line Arguments** (e.g. `--storage`, `--age-key`, `--ssh-key`, `--gpg`, `--clipboard`, `--clip-command`, `--clear-after`, `--no-clear`, `--namespace`, `--all-namespaces`, `--digits`, `--period`, `--algorithm`, `--copy`, `--light`, `--separator`, `--ntp-server`, `--host`, `--bind`, `--port`)
+2. **Environment Variables** (e.g. `TFA_STORAGE`, `TFA_AGE_KEY`, `TFA_AGE_KEY_FILE`, `TFA_SSH_KEY`, `TFA_SSH_KEY_FILE`, `TFA_AGE_SSH_KEY`, `TFA_AGE_RECIPIENTS`, `TFA_AGE_PASSPHRASE`, `TFA_GPG_FINGERPRINT`, `TFA_GPG_RECIPIENT`, `TFA_GPG_KEY`, `TFA_GPG_BIN`, `TFA_CLIPBOARD`, `TFA_CLIP_COMMAND`, `TFA_CLIPBOARD_TIMEOUT`, `TFA_CLIPBOARD_CLEAR`, `TFA_NAMESPACE`, `TFA_CONFIG`, `TFA_DEFAULT_COMMAND`, `TFA_DIGITS`, `TFA_PERIOD`, `TFA_STEP`, `TFA_ALGORITHM`, `TFA_AUTO_COPY`, `TFA_LIGHT`, `TFA_RENAME_SEPARATOR`, `TFA_NTP_SERVER`, `TFA_PASSWORD_ENABLED`, `TFA_PASSWORD_TIMEOUT`, `TFA_PASSWORD`, `TFA_WEB_HOST`, `TFA_WEB_PORT`, `TFA_WEB_ALL_NAMESPACES`, `TFA_SECRET`, `TOTP_TOKEN`, `TFA_AUTH_FILE`, `TFA_SESSION_FILE`)
 3. **Configuration File** (`-C <path>` / `--config <path>`, or default locations: `~/.config/tfa/config.{toml,yaml,yml,json}`)
-4. **Hardcoded Defaults** (storage: `auto`, clipboard: `system`, clipboard_timeout: disabled, namespace: `default`, default_command: `list`, digits: `6`, period: `30`, algorithm: `sha1`, auto_copy: `false`, light: `false`, rename_separator: `"-"`, gpg_bin: `"gpg"`)
+4. **Hardcoded Defaults** (storage: `auto`, clipboard: `system`, clipboard_timeout: disabled, namespace: `default`, default_command: `list`, digits: `6`, period: `30`, algorithm: `sha1`, auto_copy: `false`, light: `false`, rename_separator: `"-"`, gpg_bin: `"gpg"`, ntp_server: `"pool.ntp.org"`, web_host: `"127.0.0.1"`, web_port: `4420`, web_all_namespaces: `false`)
 
 ## :floppy_disk: Storage Backends & Headless Environments
 
@@ -83,15 +83,19 @@ A ready-to-use, fully commented template is available at [`assets/config.example
     clipboard_clear = true        # enable or disable automatic clipboard clearing (true/false)
     clipboard_timeout = 30        # clear copied token after N seconds (0 or false to disable)
     default_namespace = "personal"# active default namespace (default: "default")
-    default_command = "list"      # default command when invoked without args (list, status, watch all)
+    default_command = "list"      # default command when invoked without args (list, status, watch all, web)
     digits = 6                    # 6 or 8
     period = 30                   # 30 or 60
     algorithm = "sha1"            # sha1, sha256, sha512, or steam
     auto_copy = true              # automatically copy generated tokens
     light = false                 # terminal QR light theme
     rename_separator = "-"        # replacement char for spaces in batch rename (default: "-")
+    ntp_server = "pool.ntp.org"   # custom NTP server for `tfa doctor`
     password = true               # enable master password protection
     password_timeout = 300        # unlock cache TTL in seconds (default: 300)
+    web_host = "127.0.0.1"        # web dashboard bind host (default: "127.0.0.1")
+    web_port = 4420               # web dashboard port (default: 4420)
+    web_all_namespaces = false    # show all namespaces by default in web dashboard
     ```
 
 === "Nested Format"
@@ -106,13 +110,14 @@ A ready-to-use, fully commented template is available at [`assets/config.example
     clipboard = "system"          # system or osc52 (terminal ANSI escape sequence)
     clip_command = "wl-copy"      # optional custom command receiving token via stdin
     default_namespace = "personal"# active default namespace (default: "default")
-    default_command = "list"      # default command when invoked without args (list, status, watch all)
+    default_command = "list"      # default command when invoked without args (list, status, watch all, web)
     digits = 6                    # 6 or 8
     period = 30                   # 30 or 60
     algorithm = "sha1"            # sha1, sha256, sha512, or steam
     auto_copy = true              # automatically copy generated tokens
     light = false                 # terminal QR light theme
     rename_separator = "-"        # replacement char for spaces in batch rename (default: "-")
+    ntp_server = "pool.ntp.org"   # custom NTP server for `tfa doctor`
 
     [password]
     enabled = true                # enable master password protection
@@ -121,6 +126,11 @@ A ready-to-use, fully commented template is available at [`assets/config.example
     [clipboard_timeout]
     enabled = true                # enable or disable automatic clipboard clearing
     timeout = 30                  # clear copied token after N seconds (default: 30)
+
+    [web]
+    host = "127.0.0.1"            # web dashboard bind host (default: "127.0.0.1")
+    port = 4420                   # web dashboard port (default: 4420)
+    all_namespaces = false        # show all namespaces by default in web dashboard
     ```
 
 ### YAML (`~/.config/tfa/config.yaml`)
@@ -147,8 +157,12 @@ A ready-to-use, fully commented template is available at [`assets/config.example
     auto_copy: true
     light: false
     rename_separator: "-"
+    ntp_server: pool.ntp.org
     password: true
     password_timeout: 300
+    web_host: "127.0.0.1"
+    web_port: 4420
+    web_all_namespaces: false
     ```
 
 === "Nested Format"
@@ -171,6 +185,7 @@ A ready-to-use, fully commented template is available at [`assets/config.example
     auto_copy: true
     light: false
     rename_separator: "-"
+    ntp_server: pool.ntp.org
 
     password:
       enabled: true
@@ -179,6 +194,11 @@ A ready-to-use, fully commented template is available at [`assets/config.example
     clipboard_timeout:
       enabled: true
       timeout: 30
+
+    web:
+      host: "127.0.0.1"
+      port: 4420
+      all_namespaces: false
     ```
 
 ### JSON (`~/.config/tfa/config.json`)
@@ -207,8 +227,12 @@ A ready-to-use, fully commented template is available at [`assets/config.example
       "auto_copy": true,
       "light": false,
       "rename_separator": "-",
+      "ntp_server": "pool.ntp.org",
       "password": true,
-      "password_timeout": 300
+      "password_timeout": 300,
+      "web_host": "127.0.0.1",
+      "web_port": 4420,
+      "web_all_namespaces": false
     }
     ```
 
@@ -234,6 +258,7 @@ A ready-to-use, fully commented template is available at [`assets/config.example
       "auto_copy": true,
       "light": false,
       "rename_separator": "-",
+      "ntp_server": "pool.ntp.org",
       "password": {
         "enabled": true,
         "timeout": 300
@@ -241,6 +266,11 @@ A ready-to-use, fully commented template is available at [`assets/config.example
       "clipboard_timeout": {
         "enabled": true,
         "timeout": 30
+      },
+      "web": {
+        "host": "127.0.0.1",
+        "port": 4420,
+        "all_namespaces": false
       }
     }
     ```
@@ -251,7 +281,7 @@ A ready-to-use, fully commented template is available at [`assets/config.example
 | :--- | :--- | :--- | :--- |
 | `TFA_STORAGE` | `storage` | `--storage` | Storage backend: `auto`, `keyring`, `file`, or `age` |
 | `TFA_CONFIG` | N/A | `-C`, `--config` | Custom path to configuration file (`.toml`, `.yaml`, `.json`) |
-| `TFA_DEFAULT_COMMAND` | `default_command` | N/A | Default command when invoked with no args (`list`, `status`, `watch all`) |
+| `TFA_DEFAULT_COMMAND` | `default_command` | N/A | Default command when invoked with no args (`list`, `status`, `watch all`, `web`) |
 | `TFA_NAMESPACE` | `default_namespace` | `-n`, `--namespace` | Target namespace for credential scoping |
 | `TFA_DIGITS` | `digits` | `-d`, `--digits` | Number of digits in generated TOTP tokens (`6` or `8`) |
 | `TFA_PERIOD` / `TFA_STEP` | `period` | `-p`, `--period` | TOTP time-step period in seconds (`30` or `60`) |
@@ -263,6 +293,7 @@ A ready-to-use, fully commented template is available at [`assets/config.example
 | `TFA_CLIPBOARD_TIMEOUT` | `clipboard_timeout` | `--clear-after` | Seconds before clearing copied token (`0` or `false` to disable) |
 | `TFA_LIGHT` | `light` | `--light` | Invert QR code colors for light terminal backgrounds |
 | `TFA_RENAME_SEPARATOR` | `rename_separator` | `-s`, `--separator` | Space replacement character for `rename --batch` (default: `-`) |
+| `TFA_NTP_SERVER` | `ntp_server` | `--ntp-server` | Custom NTP server for `tfa doctor` clock drift check (default: `pool.ntp.org`) |
 | `TFA_AGE_KEY` / `TFA_AGE_KEY_FILE` | `age_key` | `--age-key` | Raw age identity string or path to age identity key file |
 | `TFA_SSH_KEY` / `TFA_SSH_KEY_FILE` / `TFA_AGE_SSH_KEY` | `ssh_key` | `--ssh-key` | Path to SSH private key used as age identity |
 | `TFA_AGE_RECIPIENTS` | `age_recipients` | N/A | Comma- or newline-separated recipient public keys for age encryption |
@@ -271,6 +302,9 @@ A ready-to-use, fully commented template is available at [`assets/config.example
 | `TFA_GPG_BIN` | `gpg_bin` | N/A | Path or binary name for GPG executable (default: `gpg`) |
 | `TFA_PASSWORD_ENABLED` | `password` | N/A | Enable master password protection (`true`/`false`) |
 | `TFA_PASSWORD_TIMEOUT` | `password_timeout` | N/A | Session TTL in seconds before reprompting for password (default: `300`) |
+| `TFA_WEB_HOST` | `web_host` / `web.host` | `-H`, `--host`, `--bind` | Web dashboard bind host/IP (default: `127.0.0.1`) |
+| `TFA_WEB_PORT` | `web_port` / `web.port` | `-p`, `--port` | Web dashboard port (default: `4420`, `0` for random) |
+| `TFA_WEB_ALL_NAMESPACES` | `web_all_namespaces` / `web.all_namespaces` | `-A`, `--all-namespaces` | Show accounts across all namespaces by default in web dashboard (`true`/`false`) |
 | `TFA_PASSWORD` | N/A (Secret) | `--password` | Master password string for non-interactive scripting |
 | `TFA_SECRET` / `TOTP_TOKEN` | N/A (Secret) | `--secret` | Fallback raw secret or otpauth URI for `instant` command |
 | `TFA_AUTH_FILE` | N/A (System) | N/A | Custom path for master password hash record file |

@@ -23,6 +23,7 @@ pub mod totp;
 pub mod twofas;
 pub mod update;
 pub mod watch;
+pub mod web;
 
 pub use cli::{
     format_totp_output, generate_completions, generate_manpage, generate_static_completions,
@@ -484,6 +485,10 @@ pub fn run_app(
                 copy: None,
             }),
             "status" => Some(Commands::Status { json: false }),
+            "web" | "dashboard" => Some(Commands::Web {
+                host: None,
+                port: None,
+            }),
             _ => Some(Commands::List {
                 codes: false,
                 json: false,
@@ -521,9 +526,10 @@ pub fn run_app(
                 old_name: None,
                 ..
             }) => {}
+            Some(Commands::Web { .. }) => {}
             _ => {
                 anyhow::bail!(
-                    "--all-namespaces is only supported with multi-account commands: list, status, watch all, export, rename --batch"
+                    "--all-namespaces is only supported with multi-account commands: list, status, watch all, export, rename --batch, web"
                 );
             }
         }
@@ -1920,12 +1926,13 @@ pub fn run_app(
             let default_file_path = FileStore::default_path().ok();
             let default_age_path = AgeStore::default_path().ok();
             let config_paths = config::default_config_paths();
+            let effective_ntp = ntp_server.as_deref().or(resolved_cfg.ntp_server.as_deref());
             let report = doctor::run_doctor(
                 active_backend,
                 default_file_path.as_deref(),
                 default_age_path.as_deref(),
                 &config_paths,
-                ntp_server.as_deref(),
+                effective_ntp,
             );
             if json {
                 let json_str = serde_json::to_string_pretty(&report)?;
@@ -1950,6 +1957,31 @@ pub fn run_app(
                     check,
                     yes,
                     version,
+                },
+                out_writer,
+            )?;
+        }
+        Some(Commands::Web { host, port }) => {
+            let effective_host = host
+                .map(|h| h.trim().to_string())
+                .filter(|h| !h.is_empty())
+                .unwrap_or_else(|| resolved_cfg.web_host.clone());
+            let effective_port = port.unwrap_or(resolved_cfg.web_port);
+            let effective_all_namespaces = if cli.all_namespaces {
+                true
+            } else if cli.namespace.is_some() {
+                false
+            } else {
+                resolved_cfg.web_all_namespaces
+            };
+            web::serve_web_dashboard(
+                root_store,
+                web::WebServerConfig {
+                    host: effective_host,
+                    port: effective_port,
+                    initial_namespace: resolved_cfg.namespace.clone(),
+                    all_namespaces: effective_all_namespaces,
+                    version: env!("PROJECT_VERSION").to_string(),
                 },
                 out_writer,
             )?;

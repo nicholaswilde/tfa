@@ -51,6 +51,15 @@ pub enum ClipboardTimeoutConfig {
     },
 }
 
+/// Nested configuration for the local web dashboard.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WebConfig {
+    #[serde(alias = "bind")]
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub all_namespaces: Option<bool>,
+}
+
 /// Representation of values loaded from a configuration file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ConfigFile {
@@ -89,6 +98,12 @@ pub struct ConfigFile {
     pub age_recipients: Option<AgeRecipientsConfig>,
     #[serde(alias = "gpg_path")]
     pub gpg_bin: Option<String>,
+    #[serde(alias = "web_bind")]
+    pub web_host: Option<String>,
+    pub web_port: Option<u16>,
+    pub web_all_namespaces: Option<bool>,
+    pub web: Option<WebConfig>,
+    pub ntp_server: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,6 +293,28 @@ impl ConfigFile {
             .filter(|v| !v.is_empty())
     }
 
+    /// Effective web dashboard bind host from flat `web_host` or nested `[web].host`.
+    pub fn effective_web_host(&self) -> Option<String> {
+        self.web_host
+            .as_deref()
+            .or_else(|| self.web.as_ref().and_then(|w| w.host.as_deref()))
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty())
+    }
+
+    /// Effective web dashboard port from flat `web_port` or nested `[web].port`.
+    pub fn effective_web_port(&self) -> Option<u16> {
+        self.web_port
+            .or_else(|| self.web.as_ref().and_then(|w| w.port))
+    }
+
+    /// Effective web dashboard all-namespaces default from flat or nested `[web]` config.
+    pub fn effective_web_all_namespaces(&self) -> bool {
+        self.web_all_namespaces
+            .or_else(|| self.web.as_ref().and_then(|w| w.all_namespaces))
+            .unwrap_or(false)
+    }
+
     /// Set password protection status and optional timeout in the configuration file and persist it.
     pub fn set_password_config_in_file(
         path: Option<&Path>,
@@ -379,6 +416,10 @@ pub struct ResolvedConfig {
     pub rename_separator: String,
     pub age_recipients: Option<Vec<String>>,
     pub gpg_bin: String,
+    pub web_host: String,
+    pub web_port: u16,
+    pub web_all_namespaces: bool,
+    pub ntp_server: Option<String>,
 }
 
 impl Default for ResolvedConfig {
@@ -401,6 +442,10 @@ impl Default for ResolvedConfig {
             rename_separator: "-".to_string(),
             age_recipients: None,
             gpg_bin: "gpg".to_string(),
+            web_host: crate::web::DEFAULT_WEB_HOST.to_string(),
+            web_port: crate::web::DEFAULT_WEB_PORT,
+            web_all_namespaces: false,
+            ntp_server: None,
         }
     }
 }
@@ -721,6 +766,61 @@ pub fn resolve_configuration(
         })
         .unwrap_or_else(|| "gpg".to_string());
 
+    // Web dashboard bind host precedence: TFA_WEB_HOST > Config File > Default ("127.0.0.1")
+    let web_host = std::env::var("TFA_WEB_HOST")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| config_file.as_ref().and_then(|c| c.effective_web_host()))
+        .unwrap_or_else(|| crate::web::DEFAULT_WEB_HOST.to_string());
+
+    // Web dashboard port precedence: TFA_WEB_PORT > Config File > Default (4420)
+    let web_port = if let Ok(p_env) = std::env::var("TFA_WEB_PORT") {
+        let trimmed = p_env.trim();
+        if trimmed.is_empty() {
+            config_file
+                .as_ref()
+                .and_then(|c| c.effective_web_port())
+                .unwrap_or(crate::web::DEFAULT_WEB_PORT)
+        } else {
+            trimmed
+                .parse::<u16>()
+                .context("Invalid TFA_WEB_PORT value")?
+        }
+    } else {
+        config_file
+            .as_ref()
+            .and_then(|c| c.effective_web_port())
+            .unwrap_or(crate::web::DEFAULT_WEB_PORT)
+    };
+
+    // Web dashboard all-namespaces default precedence: TFA_WEB_ALL_NAMESPACES > Config File > Default (false)
+    let web_all_namespaces = if let Ok(wa_env) = std::env::var("TFA_WEB_ALL_NAMESPACES") {
+        match wa_env.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" => true,
+            "0" | "false" | "no" => false,
+            other => anyhow::bail!("Invalid boolean for TFA_WEB_ALL_NAMESPACES: '{other}'"),
+        }
+    } else {
+        config_file
+            .as_ref()
+            .map(|c| c.effective_web_all_namespaces())
+            .unwrap_or(false)
+    };
+
+    // NTP server precedence: TFA_NTP_SERVER > Config File > None
+    let ntp_server = std::env::var("TFA_NTP_SERVER")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            config_file
+                .as_ref()
+                .and_then(|c| c.ntp_server.as_ref())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+
     Ok((
         ResolvedConfig {
             storage,
@@ -740,6 +840,10 @@ pub fn resolve_configuration(
             rename_separator,
             age_recipients,
             gpg_bin,
+            web_host,
+            web_port,
+            web_all_namespaces,
+            ntp_server,
         },
         config_file,
     ))
@@ -1432,6 +1536,13 @@ auto_copy = false
         assert!(parsed_uncommented.effective_age_recipients().is_some());
         assert_eq!(parsed_uncommented.gpg_bin.as_deref(), Some("gpg"));
         assert_eq!(parsed_uncommented.rename_separator.as_deref(), Some("-"));
+        assert_eq!(parsed_uncommented.web_host.as_deref(), Some("127.0.0.1"));
+        assert_eq!(parsed_uncommented.web_port, Some(4420));
+        assert_eq!(parsed_uncommented.web_all_namespaces, Some(false));
+        assert_eq!(
+            parsed_uncommented.ntp_server.as_deref(),
+            Some("pool.ntp.org")
+        );
 
         // 3. Verify nested table alternative syntax parses cleanly into ConfigFile
         let in_nested_section = content
@@ -1457,5 +1568,139 @@ auto_copy = false
             .expect("nested alternative table examples must parse as valid TOML");
         assert!(parsed_nested.password.is_some());
         assert!(parsed_nested.clipboard_timeout.is_some());
+        assert_eq!(
+            parsed_nested.effective_web_host().as_deref(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(parsed_nested.effective_web_port(), Some(4420));
+        assert_eq!(
+            parsed_nested.web.as_ref().and_then(|w| w.all_namespaces),
+            Some(false)
+        );
+        assert!(!parsed_nested.effective_web_all_namespaces());
+    }
+
+    #[test]
+    fn test_web_config_parsing_flat_and_nested() {
+        // Flat TOML with web_bind alias
+        let flat_toml = r#"
+            web_bind = "0.0.0.0"
+            web_port = 8080
+            web_all_namespaces = true
+            ntp_server = "time.internal"
+        "#;
+        let cfg = ConfigFile::parse(flat_toml, ConfigFormat::Toml).unwrap();
+        assert_eq!(cfg.effective_web_host().as_deref(), Some("0.0.0.0"));
+        assert_eq!(cfg.effective_web_port(), Some(8080));
+        assert!(cfg.effective_web_all_namespaces());
+        assert_eq!(cfg.ntp_server.as_deref(), Some("time.internal"));
+
+        // Nested TOML with [web] table and bind alias
+        let nested_toml = r#"
+            [web]
+            bind = "192.168.1.10"
+            port = 9090
+            all_namespaces = true
+        "#;
+        let cfg = ConfigFile::parse(nested_toml, ConfigFormat::Toml).unwrap();
+        assert_eq!(cfg.effective_web_host().as_deref(), Some("192.168.1.10"));
+        assert_eq!(cfg.effective_web_port(), Some(9090));
+        assert!(cfg.effective_web_all_namespaces());
+
+        // Flat and nested YAML
+        let flat_yaml =
+            "web_host: 0.0.0.0\nweb_port: 7070\nweb_all_namespaces: true\nntp_server: ntp.local\n";
+        let cfg = ConfigFile::parse(flat_yaml, ConfigFormat::Yaml).unwrap();
+        assert_eq!(cfg.effective_web_host().as_deref(), Some("0.0.0.0"));
+        assert_eq!(cfg.effective_web_port(), Some(7070));
+        assert!(cfg.effective_web_all_namespaces());
+        assert_eq!(cfg.ntp_server.as_deref(), Some("ntp.local"));
+
+        let nested_yaml = "web:\n  host: 10.0.0.5\n  port: 7171\n  all_namespaces: true\n";
+        let cfg = ConfigFile::parse(nested_yaml, ConfigFormat::Yaml).unwrap();
+        assert_eq!(cfg.effective_web_host().as_deref(), Some("10.0.0.5"));
+        assert_eq!(cfg.effective_web_port(), Some(7171));
+        assert!(cfg.effective_web_all_namespaces());
+
+        // Flat and nested JSON
+        let flat_json = r#"{"web_host":"0.0.0.0","web_port":6060,"web_all_namespaces":true,"ntp_server":"time.cloudflare.com"}"#;
+        let cfg = ConfigFile::parse(flat_json, ConfigFormat::Json).unwrap();
+        assert_eq!(cfg.effective_web_host().as_deref(), Some("0.0.0.0"));
+        assert_eq!(cfg.effective_web_port(), Some(6060));
+        assert!(cfg.effective_web_all_namespaces());
+        assert_eq!(cfg.ntp_server.as_deref(), Some("time.cloudflare.com"));
+
+        let nested_json = r#"{"web":{"host":"127.0.0.1","port":6161,"all_namespaces":false}}"#;
+        let cfg = ConfigFile::parse(nested_json, ConfigFormat::Json).unwrap();
+        assert_eq!(cfg.effective_web_host().as_deref(), Some("127.0.0.1"));
+        assert_eq!(cfg.effective_web_port(), Some(6161));
+        assert!(!cfg.effective_web_all_namespaces());
+    }
+
+    #[test]
+    fn test_web_config_resolution_and_env_precedence() {
+        let _guard = TEST_CONFIG_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_host = std::env::var_os("TFA_WEB_HOST");
+        let prev_port = std::env::var_os("TFA_WEB_PORT");
+        let prev_all = std::env::var_os("TFA_WEB_ALL_NAMESPACES");
+        let prev_ntp = std::env::var_os("TFA_NTP_SERVER");
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cfg_path = temp_dir.path().join("config.toml");
+        fs::write(
+            &cfg_path,
+            "web_host = \"0.0.0.0\"\nweb_port = 8080\nweb_all_namespaces = true\nntp_server = \"ntp.internal\"\n",
+        )
+        .unwrap();
+
+        std::env::remove_var("TFA_WEB_HOST");
+        std::env::remove_var("TFA_WEB_PORT");
+        std::env::remove_var("TFA_WEB_ALL_NAMESPACES");
+        std::env::remove_var("TFA_NTP_SERVER");
+
+        let (resolved, _) = resolve_configuration(Some(&cfg_path), None, None, None, None).unwrap();
+        assert_eq!(resolved.web_host, "0.0.0.0");
+        assert_eq!(resolved.web_port, 8080);
+        assert!(resolved.web_all_namespaces);
+        assert_eq!(resolved.ntp_server.as_deref(), Some("ntp.internal"));
+
+        std::env::set_var("TFA_WEB_HOST", "192.168.1.25");
+        std::env::set_var("TFA_WEB_PORT", "9090");
+        std::env::set_var("TFA_WEB_ALL_NAMESPACES", "false");
+        std::env::set_var("TFA_NTP_SERVER", "time.google.com");
+        let (resolved_env, _) =
+            resolve_configuration(Some(&cfg_path), None, None, None, None).unwrap();
+        assert_eq!(resolved_env.web_host, "192.168.1.25");
+        assert_eq!(resolved_env.web_port, 9090);
+        assert!(!resolved_env.web_all_namespaces);
+        assert_eq!(resolved_env.ntp_server.as_deref(), Some("time.google.com"));
+
+        std::env::set_var("TFA_WEB_PORT", "not_a_port");
+        let err = resolve_configuration(Some(&cfg_path), None, None, None, None).unwrap_err();
+        assert!(err.to_string().contains("Invalid TFA_WEB_PORT value"));
+        std::env::set_var("TFA_WEB_PORT", "9090");
+
+        std::env::set_var("TFA_WEB_ALL_NAMESPACES", "maybe");
+        let err_bool = resolve_configuration(Some(&cfg_path), None, None, None, None).unwrap_err();
+        assert!(err_bool
+            .to_string()
+            .contains("Invalid boolean for TFA_WEB_ALL_NAMESPACES"));
+
+        match prev_host {
+            Some(v) => std::env::set_var("TFA_WEB_HOST", v),
+            None => std::env::remove_var("TFA_WEB_HOST"),
+        }
+        match prev_port {
+            Some(v) => std::env::set_var("TFA_WEB_PORT", v),
+            None => std::env::remove_var("TFA_WEB_PORT"),
+        }
+        match prev_all {
+            Some(v) => std::env::set_var("TFA_WEB_ALL_NAMESPACES", v),
+            None => std::env::remove_var("TFA_WEB_ALL_NAMESPACES"),
+        }
+        match prev_ntp {
+            Some(v) => std::env::set_var("TFA_NTP_SERVER", v),
+            None => std::env::remove_var("TFA_NTP_SERVER"),
+        }
     }
 }

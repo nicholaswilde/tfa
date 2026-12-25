@@ -504,7 +504,7 @@ pub enum Commands {
         #[arg(long)]
         json: bool,
         /// Custom NTP server for clock drift check
-        #[arg(long)]
+        #[arg(long, env = "TFA_NTP_SERVER")]
         ntp_server: Option<String>,
     },
     /// Check for and install the latest tfa release from GitHub
@@ -519,6 +519,27 @@ pub enum Commands {
         /// Target a specific release version or tag (e.g. 0.1.16 or v0.1.16)
         #[arg(long, value_name = "VERSION")]
         version: Option<String>,
+    },
+    /// Launch local read-only web dashboard showing live 2FA tokens
+    #[command(
+        alias = "dashboard",
+        alias = "dash",
+        alias = "hub",
+        alias = "serve",
+        alias = "ui"
+    )]
+    Web {
+        /// Host/IP address to bind (default: 127.0.0.1; use 0.0.0.0 for remote access)
+        #[arg(
+            short = 'H',
+            long = "host",
+            visible_alias = "bind",
+            env = "TFA_WEB_HOST"
+        )]
+        host: Option<String>,
+        /// Port to bind (default: 4420; 0 for random available port)
+        #[arg(short, long, env = "TFA_WEB_PORT")]
+        port: Option<u16>,
     },
 }
 

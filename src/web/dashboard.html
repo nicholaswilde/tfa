@@ -1,0 +1,1222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tfa — Web Dashboard</title>
+  <style>
+    :root {
+      --base: #1e1e2e;
+      --mantle: #181825;
+      --crust: #11111b;
+      --surface0: #313244;
+      --surface1: #45475a;
+      --surface2: #585b70;
+      --overlay0: #6c7086;
+      --subtext0: #a6adc8;
+      --subtext1: #bac2de;
+      --text: #cdd6f4;
+      --primary: #89b4fa;
+      --secondary: #b4befe;
+      --tertiary: #cba6f7;
+      --success: #a6e3a1;
+      --warning: #f9e2af;
+      --danger: #f38ba8;
+      --qr-bg: #ffffff;
+      --qr-fg: #11111b;
+
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --radius-full: 9999px;
+
+      --space-xs: 4px;
+      --space-sm: 8px;
+      --space-md: 16px;
+      --space-lg: 24px;
+      --space-xl: 32px;
+
+      --shadow-overlay: 0 20px 50px rgba(17, 17, 27, 0.7);
+      --backdrop: rgba(17, 17, 27, 0.75);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--base);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    button, input {
+      font: inherit;
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background-color: var(--mantle);
+      border-bottom: 1px solid var(--surface1);
+    }
+
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 14px var(--space-lg);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-md);
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: var(--radius-sm);
+      background-color: var(--surface0);
+      border: 1px solid var(--surface1);
+      color: var(--primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 13px;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .version-badge {
+      padding: 2px 8px;
+      border-radius: var(--radius-full);
+      background-color: var(--surface0);
+      border: 1px solid var(--surface1);
+      color: var(--subtext0);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .status-group {
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-full);
+      background-color: var(--surface0);
+      border: 1px solid var(--surface1);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--subtext1);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: var(--radius-full);
+      background-color: var(--overlay0);
+    }
+
+    .status-pill.connected .status-dot {
+      background-color: var(--success);
+    }
+
+    .status-pill.disconnected .status-dot {
+      background-color: var(--danger);
+    }
+
+    .status-pill.paused .status-dot {
+      background-color: var(--warning);
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: var(--space-lg);
+    }
+
+    .auth-wrapper {
+      max-width: 440px;
+      margin: 64px auto;
+      padding: var(--space-lg);
+      background-color: var(--mantle);
+      border: 1px solid var(--surface1);
+      border-radius: var(--radius-lg);
+    }
+
+    .auth-wrapper h2 {
+      margin: 0 0 var(--space-sm);
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .auth-wrapper p {
+      margin: 0 0 var(--space-md);
+      color: var(--subtext0);
+    }
+
+    .auth-form {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-sm);
+    }
+
+    .input {
+      width: 100%;
+      padding: 10px 12px;
+      background-color: var(--crust);
+      border: 1px solid var(--surface1);
+      border-radius: var(--radius-md);
+      color: var(--text);
+      outline: none;
+    }
+
+    .input::placeholder {
+      color: var(--overlay0);
+    }
+
+    .input:focus {
+      border-color: var(--primary);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--surface1);
+      background-color: var(--surface0);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:hover {
+      background-color: var(--surface1);
+      border-color: var(--surface2);
+    }
+
+    .btn-primary {
+      background-color: var(--primary);
+      border-color: var(--primary);
+      color: var(--crust);
+    }
+
+    .btn-primary:hover {
+      background-color: var(--secondary);
+      border-color: var(--secondary);
+    }
+
+    .auth-error {
+      color: var(--danger);
+      font-size: 13px;
+      min-height: 20px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-md);
+      flex-wrap: wrap;
+      margin-bottom: var(--space-lg);
+    }
+
+    .search-box {
+      position: relative;
+      flex: 1 1 260px;
+      min-width: 220px;
+    }
+
+    .search-hint {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      padding: 2px 6px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--surface1);
+      background-color: var(--surface0);
+      color: var(--subtext0);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      pointer-events: none;
+    }
+
+    .pill-row {
+      display: flex;
+      align-items: center;
+      gap: var(--space-xs);
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      padding: 6px 12px;
+      border-radius: var(--radius-full);
+      border: 1px solid var(--surface1);
+      background-color: var(--surface0);
+      color: var(--subtext1);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .pill:hover {
+      background-color: var(--surface1);
+      color: var(--text);
+    }
+
+    .pill.active {
+      background-color: var(--primary);
+      border-color: var(--primary);
+      color: var(--crust);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: var(--space-md);
+    }
+
+    .card {
+      background-color: var(--mantle);
+      border: 1px solid var(--surface1);
+      border-radius: var(--radius-lg);
+      padding: var(--space-md);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: var(--space-sm);
+    }
+
+    .card-title-group {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .account-name {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .badge-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 6px;
+    }
+
+    .badge {
+      padding: 2px 8px;
+      border-radius: var(--radius-full);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      background-color: var(--surface0);
+      border: 1px solid var(--surface1);
+    }
+
+    .badge-ns {
+      color: var(--secondary);
+    }
+
+    .badge-type {
+      color: var(--tertiary);
+      font-family: var(--font-mono);
+    }
+
+    .qr-btn {
+      padding: 5px 10px;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+
+    .code-btn {
+      width: 100%;
+      padding: 12px 14px;
+      background-color: var(--crust);
+      border: 1px solid var(--surface1);
+      border-radius: var(--radius-md);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-sm);
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .code-btn:hover {
+      border-color: var(--primary);
+    }
+
+    .code-btn.copied {
+      border-color: var(--success);
+    }
+
+    .code-value {
+      font-family: var(--font-mono);
+      font-size: 28px;
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: 0.08em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+
+    .copy-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--subtext0);
+      white-space: nowrap;
+    }
+
+    .code-btn.copied .copy-label {
+      color: var(--success);
+    }
+
+    .card-error {
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      background-color: var(--crust);
+      border: 1px solid var(--danger);
+      color: var(--danger);
+      font-size: 12px;
+    }
+
+    .card-foot {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      border-radius: var(--radius-full);
+      background-color: var(--surface0);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: var(--radius-full);
+      background-color: var(--primary);
+      transition: width 0.3s linear, background-color 0.2s ease;
+    }
+
+    .progress-fill.warning {
+      background-color: var(--warning);
+    }
+
+    .progress-fill.danger {
+      background-color: var(--danger);
+    }
+
+    .meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-sm);
+      font-size: 12px;
+      color: var(--subtext0);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ttl-warning {
+      color: var(--warning);
+      font-weight: 600;
+    }
+
+    .ttl-danger {
+      color: var(--danger);
+      font-weight: 600;
+    }
+
+    .next-code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--subtext1);
+    }
+
+    .empty-state {
+      padding: var(--space-xl);
+      text-align: center;
+      background-color: var(--mantle);
+      border: 1px solid var(--surface1);
+      border-radius: var(--radius-lg);
+      color: var(--subtext0);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    dialog.qr-dialog {
+      background-color: var(--mantle);
+      color: var(--text);
+      border: 1px solid var(--surface1);
+      border-radius: var(--radius-lg);
+      padding: var(--space-lg);
+      box-shadow: var(--shadow-overlay);
+      max-width: 360px;
+      width: calc(100% - 32px);
+    }
+
+    dialog.qr-dialog::backdrop {
+      background-color: var(--backdrop);
+    }
+
+    .qr-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-sm);
+      margin-bottom: var(--space-md);
+    }
+
+    .qr-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .qr-subtitle {
+      font-size: 12px;
+      color: var(--secondary);
+      margin-top: 2px;
+    }
+
+    .qr-stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: var(--qr-bg);
+      color: var(--qr-fg);
+      border-radius: var(--radius-md);
+      padding: var(--space-md);
+      min-height: 240px;
+    }
+
+    .qr-stage img {
+      display: block;
+      width: 240px;
+      height: 240px;
+      max-width: 100%;
+    }
+
+    .qr-error {
+      color: var(--danger);
+      text-align: center;
+      font-size: 13px;
+      padding: var(--space-md);
+    }
+
+    .qr-actions {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: var(--space-md);
+    }
+
+    .toast {
+      position: fixed;
+      right: var(--space-lg);
+      bottom: var(--space-lg);
+      padding: 10px 16px;
+      border-radius: var(--radius-md);
+      background-color: var(--surface0);
+      border: 1px solid var(--success);
+      color: var(--success);
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: var(--shadow-overlay);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 0.15s ease, transform 0.15s ease;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 640px) {
+      .topbar-inner {
+        padding: 12px var(--space-md);
+      }
+
+      .container {
+        padding: var(--space-md);
+      }
+
+      .toast {
+        right: var(--space-md);
+        bottom: var(--space-md);
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">2FA</span>
+        <h1 class="brand-title">tfa</h1>
+        <span id="version-badge" class="version-badge hidden"></span>
+      </div>
+      <div class="status-group">
+        <span id="account-count" class="status-pill hidden">0 accounts</span>
+        <span id="connection-status" class="status-pill">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="connection-label">Connecting</span>
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="auth-view" class="auth-wrapper hidden" aria-label="Authentication required">
+      <h2>Session Authentication</h2>
+      <p>Paste the bootstrap token from your terminal URL fragment (<code>#t=...</code>) to unlock this local dashboard session.</p>
+      <form id="auth-form" class="auth-form">
+        <input id="token-input" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="Bootstrap token" aria-label="Bootstrap token" required>
+        <button class="btn btn-primary" type="submit">Unlock Dashboard</button>
+        <div id="auth-error" class="auth-error" role="alert"></div>
+      </form>
+    </section>
+
+    <section id="dashboard-view" class="hidden" aria-label="Live 2FA accounts">
+      <div class="controls">
+        <div class="search-box">
+          <input id="search-input" class="input" type="search" placeholder="Filter accounts..." aria-label="Filter accounts">
+          <span class="search-hint" aria-hidden="true">/</span>
+        </div>
+        <div id="namespace-pills" class="pill-row" role="tablist" aria-label="Namespaces"></div>
+      </div>
+
+      <div id="accounts-grid" class="grid" aria-live="polite"></div>
+      <div id="empty-state" class="empty-state hidden"></div>
+    </section>
+  </main>
+
+  <dialog id="qr-dialog" class="qr-dialog" aria-labelledby="qr-dialog-title">
+    <div class="qr-header">
+      <div style="min-width:0;flex:1;">
+        <h2 id="qr-dialog-title" class="qr-title">QR Code</h2>
+        <div id="qr-dialog-ns" class="qr-subtitle"></div>
+      </div>
+      <button id="qr-close-top" class="btn" type="button" aria-label="Close QR dialog">Close</button>
+    </div>
+    <div id="qr-stage" class="qr-stage"></div>
+    <div class="qr-actions">
+      <button id="qr-close-bottom" class="btn btn-primary" type="button">Done</button>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const state = {
+        authenticated: false,
+        allNamespaces: false,
+        selectedNamespace: null,
+        initializedScope: false,
+        namespaces: [],
+        accounts: [],
+        query: "",
+        inFlight: false,
+        pollTimer: null,
+        toastTimer: null,
+        copiedKey: null,
+        copiedTimer: null,
+        qrObjectUrl: null,
+      };
+
+      const el = {
+        versionBadge: document.getElementById("version-badge"),
+        accountCount: document.getElementById("account-count"),
+        connectionStatus: document.getElementById("connection-status"),
+        connectionLabel: document.getElementById("connection-label"),
+        authView: document.getElementById("auth-view"),
+        authForm: document.getElementById("auth-form"),
+        tokenInput: document.getElementById("token-input"),
+        authError: document.getElementById("auth-error"),
+        dashboardView: document.getElementById("dashboard-view"),
+        searchInput: document.getElementById("search-input"),
+        namespacePills: document.getElementById("namespace-pills"),
+        grid: document.getElementById("accounts-grid"),
+        emptyState: document.getElementById("empty-state"),
+        qrDialog: document.getElementById("qr-dialog"),
+        qrTitle: document.getElementById("qr-dialog-title"),
+        qrNs: document.getElementById("qr-dialog-ns"),
+        qrStage: document.getElementById("qr-stage"),
+        qrCloseTop: document.getElementById("qr-close-top"),
+        qrCloseBottom: document.getElementById("qr-close-bottom"),
+        toast: document.getElementById("toast"),
+      };
+
+      function setConnection(kind, label) {
+        el.connectionStatus.className = "status-pill " + kind;
+        el.connectionLabel.textContent = label;
+      }
+
+      function showToast(message) {
+        el.toast.textContent = message;
+        el.toast.classList.add("show");
+        if (state.toastTimer) clearTimeout(state.toastTimer);
+        state.toastTimer = setTimeout(function () {
+          el.toast.classList.remove("show");
+        }, 1800);
+      }
+
+      function showAuthGate(message) {
+        state.authenticated = false;
+        stopPolling();
+        el.dashboardView.classList.add("hidden");
+        el.accountCount.classList.add("hidden");
+        el.authView.classList.remove("hidden");
+        el.authError.textContent = message || "";
+        setConnection("disconnected", "Locked");
+      }
+
+      function showDashboard() {
+        state.authenticated = true;
+        el.authView.classList.add("hidden");
+        el.dashboardView.classList.remove("hidden");
+        el.accountCount.classList.remove("hidden");
+        setConnection("connected", "Live");
+        startPolling();
+      }
+
+      function formatCode(token) {
+        if (!token) return "";
+        if (token.length === 6) return token.slice(0, 3) + " " + token.slice(3);
+        if (token.length === 8) return token.slice(0, 4) + " " + token.slice(4);
+        return token;
+      }
+
+      function extractFragmentToken() {
+        const hash = window.location.hash || "";
+        if (!hash.startsWith("#")) return null;
+        const params = new URLSearchParams(hash.slice(1));
+        const token = params.get("t");
+        if (token) {
+          history.replaceState(null, "", window.location.pathname + window.location.search);
+          return token.trim();
+        }
+        return null;
+      }
+
+      async function authenticate(token) {
+        const resp = await fetch("/api/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ token: token }),
+        });
+        return resp.ok;
+      }
+
+      function buildAccountsUrl() {
+        if (state.initializedScope) {
+          if (state.allNamespaces) {
+            return "/api/accounts?all=1";
+          }
+          if (state.selectedNamespace) {
+            return "/api/accounts?namespace=" + encodeURIComponent(state.selectedNamespace);
+          }
+        }
+        return "/api/accounts";
+      }
+
+      function copyToken(token, key) {
+        const onSuccess = function () {
+          state.copiedKey = key;
+          if (state.copiedTimer) clearTimeout(state.copiedTimer);
+          state.copiedTimer = setTimeout(function () {
+            state.copiedKey = null;
+            renderAccounts();
+          }, 1500);
+          renderAccounts();
+          showToast("Copied!");
+        };
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(token).then(onSuccess).catch(function () {
+            fallbackCopy(token, onSuccess);
+          });
+        } else {
+          fallbackCopy(token, onSuccess);
+        }
+      }
+
+      function fallbackCopy(text, onSuccess) {
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.setAttribute("readonly", "");
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        try {
+          if (document.execCommand("copy")) onSuccess();
+        } catch (_e) {
+          showToast("Copy failed");
+        }
+        document.body.removeChild(area);
+      }
+
+      function revokeQrUrl() {
+        if (state.qrObjectUrl) {
+          URL.revokeObjectURL(state.qrObjectUrl);
+          state.qrObjectUrl = null;
+        }
+        while (el.qrStage.firstChild) {
+          el.qrStage.removeChild(el.qrStage.firstChild);
+        }
+      }
+
+      async function openQrModal(namespace, account) {
+        revokeQrUrl();
+        el.qrTitle.textContent = account;
+        el.qrNs.textContent = namespace;
+        const loading = document.createElement("div");
+        loading.style.color = "var(--qr-fg)";
+        loading.textContent = "Loading QR...";
+        el.qrStage.appendChild(loading);
+        el.qrDialog.showModal();
+
+        const url =
+          "/api/qr?namespace=" +
+          encodeURIComponent(namespace) +
+          "&account=" +
+          encodeURIComponent(account);
+
+        try {
+          const resp = await fetch(url, { credentials: "same-origin" });
+          if (resp.status === 401) {
+            el.qrDialog.close();
+            showAuthGate("Session expired. Please authenticate again.");
+            return;
+          }
+          if (!resp.ok) {
+            throw new Error("HTTP " + resp.status);
+          }
+          const svgText = await resp.text();
+          revokeQrUrl();
+          const blob = new Blob([svgText], { type: "image/svg+xml" });
+          state.qrObjectUrl = URL.createObjectURL(blob);
+          const img = document.createElement("img");
+          img.src = state.qrObjectUrl;
+          img.alt = "QR code for " + account;
+          el.qrStage.appendChild(img);
+        } catch (_err) {
+          revokeQrUrl();
+          const errEl = document.createElement("div");
+          errEl.className = "qr-error";
+          errEl.textContent = "Failed to load QR code.";
+          el.qrStage.appendChild(errEl);
+        }
+      }
+
+      function renderNamespaces() {
+        while (el.namespacePills.firstChild) {
+          el.namespacePills.removeChild(el.namespacePills.firstChild);
+        }
+
+        const makePill = function (label, isActive, onClick) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "pill" + (isActive ? " active" : "");
+          btn.setAttribute("role", "tab");
+          btn.setAttribute("aria-selected", isActive ? "true" : "false");
+          btn.textContent = label;
+          btn.addEventListener("click", onClick);
+          return btn;
+        };
+
+        el.namespacePills.appendChild(
+          makePill("All", state.allNamespaces, function () {
+            state.allNamespaces = true;
+            state.selectedNamespace = null;
+            fetchAccounts();
+          })
+        );
+
+        for (const ns of state.namespaces) {
+          el.namespacePills.appendChild(
+            makePill(ns, !state.allNamespaces && state.selectedNamespace === ns, function () {
+              state.allNamespaces = false;
+              state.selectedNamespace = ns;
+              fetchAccounts();
+            })
+          );
+        }
+      }
+
+      function renderAccounts() {
+        const q = state.query.trim().toLowerCase();
+        const filtered = state.accounts.filter(function (item) {
+          if (!q) return true;
+          return (
+            item.account.toLowerCase().includes(q) ||
+            item.namespace.toLowerCase().includes(q)
+          );
+        });
+
+        el.accountCount.textContent =
+          filtered.length + (filtered.length === 1 ? " account" : " accounts");
+
+        while (el.grid.firstChild) {
+          el.grid.removeChild(el.grid.firstChild);
+        }
+
+        if (filtered.length === 0) {
+          el.grid.classList.add("hidden");
+          el.emptyState.classList.remove("hidden");
+          el.emptyState.textContent =
+            state.accounts.length === 0
+              ? "No accounts found in this namespace."
+              : "No accounts match your filter.";
+          return;
+        }
+
+        el.grid.classList.remove("hidden");
+        el.emptyState.classList.add("hidden");
+
+        for (const item of filtered) {
+          const key = item.namespace + "\0" + item.account;
+          const card = document.createElement("article");
+          card.className = "card";
+
+          const head = document.createElement("div");
+          head.className = "card-head";
+
+          const titleGroup = document.createElement("div");
+          titleGroup.className = "card-title-group";
+
+          const name = document.createElement("h3");
+          name.className = "account-name";
+          name.textContent = item.account;
+          name.title = item.account;
+          titleGroup.appendChild(name);
+
+          const badges = document.createElement("div");
+          badges.className = "badge-row";
+
+          const nsBadge = document.createElement("span");
+          nsBadge.className = "badge badge-ns";
+          nsBadge.textContent = item.namespace;
+          badges.appendChild(nsBadge);
+
+          const typeBadge = document.createElement("span");
+          typeBadge.className = "badge badge-type";
+          typeBadge.textContent = item.algorithm
+            ? item.account_type + " · " + item.algorithm
+            : item.account_type;
+          badges.appendChild(typeBadge);
+
+          titleGroup.appendChild(badges);
+          head.appendChild(titleGroup);
+
+          const qrBtn = document.createElement("button");
+          qrBtn.type = "button";
+          qrBtn.className = "btn qr-btn";
+          qrBtn.textContent = "QR";
+          qrBtn.setAttribute("aria-label", "Show QR code for " + item.account);
+          qrBtn.addEventListener("click", function () {
+            openQrModal(item.namespace, item.account);
+          });
+          head.appendChild(qrBtn);
+
+          card.appendChild(head);
+
+          if (item.error) {
+            const errBox = document.createElement("div");
+            errBox.className = "card-error";
+            errBox.textContent = item.error;
+            card.appendChild(errBox);
+            el.grid.appendChild(card);
+            continue;
+          }
+
+          const codeBtn = document.createElement("button");
+          codeBtn.type = "button";
+          codeBtn.className = "code-btn" + (state.copiedKey === key ? " copied" : "");
+          codeBtn.setAttribute("aria-label", "Copy code for " + item.account);
+          codeBtn.addEventListener("click", function () {
+            copyToken(item.token, key);
+          });
+
+          const codeVal = document.createElement("span");
+          codeVal.className = "code-value";
+          codeVal.textContent = formatCode(item.token);
+          codeBtn.appendChild(codeVal);
+
+          const copyLabel = document.createElement("span");
+          copyLabel.className = "copy-label";
+          copyLabel.textContent = state.copiedKey === key ? "Copied!" : "Copy";
+          codeBtn.appendChild(copyLabel);
+
+          card.appendChild(codeBtn);
+
+          const foot = document.createElement("div");
+          foot.className = "card-foot";
+
+          if (item.period > 0) {
+            const ratio = Math.max(0, Math.min(100, (item.ttl / item.period) * 100));
+            const track = document.createElement("div");
+            track.className = "progress-track";
+            const fill = document.createElement("div");
+            fill.className = "progress-fill";
+            if (item.ttl <= 5) {
+              fill.classList.add("danger");
+            } else if (item.ttl <= 10) {
+              fill.classList.add("warning");
+            }
+            fill.style.width = ratio.toFixed(1) + "%";
+            track.appendChild(fill);
+            foot.appendChild(track);
+
+            const meta = document.createElement("div");
+            meta.className = "meta-row";
+            const ttlSpan = document.createElement("span");
+            if (item.ttl <= 5) {
+              ttlSpan.className = "ttl-danger";
+            } else if (item.ttl <= 10) {
+              ttlSpan.className = "ttl-warning";
+            }
+            ttlSpan.textContent = item.ttl + "s remaining";
+            meta.appendChild(ttlSpan);
+
+            if (item.ttl <= 5 && item.next_token) {
+              const nextSpan = document.createElement("span");
+              nextSpan.className = "next-code";
+              nextSpan.textContent = "Next: " + formatCode(item.next_token);
+              meta.appendChild(nextSpan);
+            }
+            foot.appendChild(meta);
+          } else {
+            const meta = document.createElement("div");
+            meta.className = "meta-row";
+            const ctrSpan = document.createElement("span");
+            ctrSpan.textContent =
+              "Counter: " + (item.counter !== undefined && item.counter !== null ? item.counter : 0);
+            meta.appendChild(ctrSpan);
+            foot.appendChild(meta);
+          }
+
+          card.appendChild(foot);
+          el.grid.appendChild(card);
+        }
+      }
+
+      async function fetchAccounts() {
+        if (state.inFlight) return;
+        state.inFlight = true;
+        try {
+          const resp = await fetch(buildAccountsUrl(), { credentials: "same-origin" });
+          if (resp.status === 401) {
+            showAuthGate("");
+            return;
+          }
+          if (!resp.ok) {
+            setConnection("disconnected", "Error");
+            return;
+          }
+          const data = await resp.json();
+          if (data.version) {
+            el.versionBadge.textContent = "v" + data.version.replace(/^v/, "");
+            el.versionBadge.classList.remove("hidden");
+          }
+          if (!state.initializedScope) {
+            state.allNamespaces = Boolean(data.all_namespaces);
+            state.selectedNamespace = data.all_namespaces ? null : data.active_namespace;
+            state.initializedScope = true;
+          }
+          state.namespaces = Array.isArray(data.namespaces) ? data.namespaces : [];
+          state.accounts = Array.isArray(data.accounts) ? data.accounts : [];
+          if (!state.authenticated) {
+            showDashboard();
+          } else if (document.hidden) {
+            setConnection("paused", "Paused");
+          } else {
+            setConnection("connected", "Live");
+          }
+          renderNamespaces();
+          renderAccounts();
+        } catch (_err) {
+          setConnection("disconnected", "Offline");
+        } finally {
+          state.inFlight = false;
+        }
+      }
+
+      function startPolling() {
+        stopPolling();
+        if (document.hidden) {
+          setConnection("paused", "Paused");
+          return;
+        }
+        state.pollTimer = setInterval(function () {
+          if (!document.hidden && state.authenticated) {
+            fetchAccounts();
+          }
+        }, 1000);
+      }
+
+      function stopPolling() {
+        if (state.pollTimer) {
+          clearInterval(state.pollTimer);
+          state.pollTimer = null;
+        }
+      }
+
+      el.authForm.addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        const token = el.tokenInput.value.trim();
+        if (!token) return;
+        el.authError.textContent = "";
+        try {
+          const ok = await authenticate(token);
+          if (!ok) {
+            el.authError.textContent = "Invalid token. Check the URL printed by tfa web.";
+            return;
+          }
+          el.tokenInput.value = "";
+          await fetchAccounts();
+        } catch (_err) {
+          el.authError.textContent = "Unable to reach local tfa server.";
+        }
+      });
+
+      el.searchInput.addEventListener("input", function () {
+        state.query = el.searchInput.value;
+        renderAccounts();
+      });
+
+      el.qrCloseTop.addEventListener("click", function () {
+        el.qrDialog.close();
+      });
+
+      el.qrCloseBottom.addEventListener("click", function () {
+        el.qrDialog.close();
+      });
+
+      el.qrDialog.addEventListener("click", function (ev) {
+        if (ev.target === el.qrDialog) {
+          el.qrDialog.close();
+        }
+      });
+
+      el.qrDialog.addEventListener("close", function () {
+        revokeQrUrl();
+      });
+
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "/" && !el.qrDialog.open && state.authenticated) {
+          if (document.activeElement !== el.searchInput && document.activeElement.tagName !== "INPUT") {
+            ev.preventDefault();
+            el.searchInput.focus();
+          }
+        } else if (ev.key === "Escape" && document.activeElement === el.searchInput) {
+          el.searchInput.value = "";
+          state.query = "";
+          el.searchInput.blur();
+          renderAccounts();
+        }
+      });
+
+      document.addEventListener("visibilitychange", function () {
+        if (!state.authenticated) return;
+        if (document.hidden) {
+          stopPolling();
+          setConnection("paused", "Paused");
+        } else {
+          fetchAccounts();
+          startPolling();
+        }
+      });
+
+      async function boot() {
+        const fragToken = extractFragmentToken();
+        if (fragToken) {
+          try {
+            const ok = await authenticate(fragToken);
+            if (!ok) {
+              showAuthGate("Invalid bootstrap token in URL.");
+              return;
+            }
+          } catch (_err) {
+            showAuthGate("Unable to reach local tfa server.");
+            return;
+          }
+        }
+        await fetchAccounts();
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>
