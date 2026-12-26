@@ -349,7 +349,7 @@ mod tests {
 
         assert!(uri.starts_with("otpauth-migration://offline?data="));
 
-        // Roundtrip through google_authenticator_converter / parse_import_payload
+        // Roundtrip through parse_import_payload
         let items = parse_import_payload(&uri).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].account, "github");

@@ -1,7 +1,8 @@
 use anyhow::{bail, Result};
+use base64::Engine as _;
 use serde_json::Value;
 use std::collections::HashMap;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 #[derive(Debug, PartialEq, Eq, Clone, Zeroize, ZeroizeOnDrop)]
 pub struct ImportItem {
@@ -103,31 +104,186 @@ pub fn parse_import_payload(input: &str) -> Result<Vec<ImportItem>> {
     bail!("Could not identify valid 2FA secrets or accounts in import payload")
 }
 
-fn parse_google_migration(uri: &str) -> Result<Vec<ImportItem>> {
-    let accounts = google_authenticator_converter::process_data(uri)
-        .map_err(|e| anyhow::anyhow!("Failed parsing Google Authenticator migration URL: {e}"))?;
+fn read_pb_varint(bytes: &[u8], pos: &mut usize) -> Result<u64> {
+    let mut result = 0u64;
+    let mut shift = 0u32;
+    for _ in 0..10 {
+        let Some(&b) = bytes.get(*pos) else {
+            bail!("Truncated protobuf varint in Google Authenticator migration payload");
+        };
+        *pos += 1;
+        if shift == 63 && b > 1 {
+            bail!("Overflowing protobuf varint in Google Authenticator migration payload");
+        }
+        result |= u64::from(b & 0x7f) << shift;
+        if b & 0x80 == 0 {
+            return Ok(result);
+        }
+        shift += 7;
+    }
+    bail!("Invalid protobuf varint in Google Authenticator migration payload")
+}
 
-    let items = accounts
-        .into_iter()
-        .map(|acc| {
-            let account_name = canonical_account_label(
-                if acc.issuer.is_empty() {
-                    None
-                } else {
-                    Some(&acc.issuer)
-                },
-                if acc.name.is_empty() {
-                    None
-                } else {
-                    Some(&acc.name)
-                },
-            );
-            ImportItem {
-                account: account_name,
-                secret: acc.secret,
+fn read_pb_bytes<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a [u8]> {
+    let len = read_pb_varint(bytes, pos)?;
+    let len = usize::try_from(len)
+        .map_err(|_| anyhow::anyhow!("Protobuf field length exceeds platform limits"))?;
+    let end = pos
+        .checked_add(len)
+        .ok_or_else(|| anyhow::anyhow!("Protobuf field length overflow"))?;
+    if end > bytes.len() {
+        bail!("Truncated length-delimited field in Google Authenticator migration payload");
+    }
+    let slice = &bytes[*pos..end];
+    *pos = end;
+    Ok(slice)
+}
+
+fn skip_pb_field(wire_type: u64, bytes: &[u8], pos: &mut usize) -> Result<()> {
+    match wire_type {
+        0 => {
+            read_pb_varint(bytes, pos)?;
+            Ok(())
+        }
+        1 => {
+            let end = pos
+                .checked_add(8)
+                .ok_or_else(|| anyhow::anyhow!("Protobuf field length overflow"))?;
+            if end > bytes.len() {
+                bail!("Truncated 64-bit field in Google Authenticator migration payload");
             }
-        })
+            *pos = end;
+            Ok(())
+        }
+        2 => {
+            read_pb_bytes(bytes, pos)?;
+            Ok(())
+        }
+        5 => {
+            let end = pos
+                .checked_add(4)
+                .ok_or_else(|| anyhow::anyhow!("Protobuf field length overflow"))?;
+            if end > bytes.len() {
+                bail!("Truncated 32-bit field in Google Authenticator migration payload");
+            }
+            *pos = end;
+            Ok(())
+        }
+        _ => bail!("Unsupported protobuf wire type {wire_type} in migration payload"),
+    }
+}
+
+fn decode_otp_parameters(msg: &[u8]) -> Result<ImportItem> {
+    let mut pos = 0;
+    let mut secret_bytes = Zeroizing::new(Vec::new());
+    let mut name = String::new();
+    let mut issuer = String::new();
+
+    while pos < msg.len() {
+        let tag = read_pb_varint(msg, &mut pos)?;
+        let field_num = tag >> 3;
+        let wire_type = tag & 0x07;
+        if field_num == 0 {
+            bail!("Invalid protobuf field number 0 in OtpParameters");
+        }
+        match field_num {
+            1 => {
+                if wire_type != 2 {
+                    bail!("Expected length-delimited secret field in OtpParameters");
+                }
+                let raw = read_pb_bytes(msg, &mut pos)?;
+                secret_bytes.clear();
+                secret_bytes.extend_from_slice(raw);
+            }
+            2 => {
+                if wire_type != 2 {
+                    bail!("Expected length-delimited name field in OtpParameters");
+                }
+                let raw = read_pb_bytes(msg, &mut pos)?;
+                name = std::str::from_utf8(raw)
+                    .map_err(|e| anyhow::anyhow!("Invalid UTF-8 in migration account name: {e}"))?
+                    .to_string();
+            }
+            3 => {
+                if wire_type != 2 {
+                    bail!("Expected length-delimited issuer field in OtpParameters");
+                }
+                let raw = read_pb_bytes(msg, &mut pos)?;
+                issuer = std::str::from_utf8(raw)
+                    .map_err(|e| anyhow::anyhow!("Invalid UTF-8 in migration issuer: {e}"))?
+                    .to_string();
+            }
+            _ => skip_pb_field(wire_type, msg, &mut pos)?,
+        }
+    }
+
+    let secret = totp_rs::Secret::from(std::mem::take(&mut *secret_bytes)).to_base32();
+    let account_name = canonical_account_label(
+        if issuer.is_empty() {
+            None
+        } else {
+            Some(&issuer)
+        },
+        if name.is_empty() { None } else { Some(&name) },
+    );
+    Ok(ImportItem {
+        account: account_name,
+        secret,
+    })
+}
+
+fn parse_google_migration(uri: &str) -> Result<Vec<ImportItem>> {
+    let parsed = url::Url::parse(uri)
+        .map_err(|e| anyhow::anyhow!("Failed parsing Google Authenticator migration URL: {e}"))?;
+    if parsed.scheme() != "otpauth-migration" {
+        bail!("Invalid Google Authenticator migration URL scheme");
+    }
+
+    let raw_data = parsed
+        .query_pairs()
+        .find(|(k, _)| k == "data")
+        .map(|(_, v)| v.into_owned())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Failed parsing Google Authenticator migration URL: No data found in URI"
+            )
+        })?;
+
+    // url::Url::query_pairs decodes '+' as ' '; restore '+' so unescaped Base64 works alongside %2B.
+    let normalized_b64: String = raw_data
+        .chars()
+        .filter(|&c| c != '\r' && c != '\n')
+        .map(|c| if c == ' ' { '+' } else { c })
         .collect();
+    let unpadded = normalized_b64.trim_end_matches('=');
+
+    let decoded_data = Zeroizing::new(
+        base64::engine::general_purpose::STANDARD_NO_PAD
+            .decode(unpadded)
+            .map_err(|e| {
+                anyhow::anyhow!("Failed decoding Google Authenticator migration Base64: {e}")
+            })?,
+    );
+
+    let mut items = Vec::new();
+    let mut pos = 0;
+    while pos < decoded_data.len() {
+        let tag = read_pb_varint(&decoded_data, &mut pos)?;
+        let field_num = tag >> 3;
+        let wire_type = tag & 0x07;
+        if field_num == 0 {
+            bail!("Invalid protobuf field number 0 in MigrationPayload");
+        }
+        if field_num == 1 {
+            if wire_type != 2 {
+                bail!("Expected length-delimited otp_parameters field in MigrationPayload");
+            }
+            let msg = read_pb_bytes(&decoded_data, &mut pos)?;
+            items.push(decode_otp_parameters(msg)?);
+        } else {
+            skip_pb_field(wire_type, &decoded_data, &mut pos)?;
+        }
+    }
 
     Ok(items)
 }
@@ -1333,6 +1489,63 @@ DigitalOcean,https://cloud.digitalocean.com,devops@example.com,pw3,GEZDGNBVGY3TQ
             ResolvedImportAction::SkipExisting {
                 account: "github".to_string()
             }
+        );
+    }
+
+    #[test]
+    fn test_import_google_migration_unescaped_plus_and_unpadded_base64() {
+        // Contains literal '+' (decoded as ' ' by query_pairs) and omits trailing '=' padding.
+        let secret = [0x48, 0x65, 0x6c, 0x6c, 0x6f, 0xde, 0xad, 0xbe, 0xef];
+        let mut otp = Vec::new();
+        otp.push(0x0a); // field 1, wire type 2
+        otp.push(secret.len() as u8);
+        otp.extend_from_slice(&secret);
+        otp.push(0x12); // field 2 (name), wire type 2
+        otp.push(5);
+        otp.extend_from_slice(b"alice");
+        otp.push(0x1a); // field 3 (issuer), wire type 2
+        otp.push(4);
+        otp.extend_from_slice(b"Acme");
+
+        let mut payload = Vec::new();
+        payload.push(0x0a); // field 1 (otp_parameters), wire type 2
+        payload.push(otp.len() as u8);
+        payload.extend_from_slice(&otp);
+        payload.extend_from_slice(&[0x10, 0x01]); // version = 1 (varint)
+
+        let b64_unpadded = base64::engine::general_purpose::STANDARD_NO_PAD.encode(&payload);
+        assert!(b64_unpadded.contains('+'));
+        let uri = format!("otpauth-migration://offline?data={b64_unpadded}");
+
+        let items = parse_import_payload(&uri).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].account, "Acme:alice");
+        assert_eq!(
+            items[0].secret,
+            totp_rs::Secret::from(secret.to_vec()).to_base32()
+        );
+    }
+
+    #[test]
+    fn test_import_google_migration_invalid_inputs() {
+        // Missing data parameter
+        assert!(parse_google_migration("otpauth-migration://offline").is_err());
+
+        // Invalid base64
+        assert!(parse_google_migration("otpauth-migration://offline?data=!!!invalid!!!").is_err());
+
+        // Truncated protobuf length-delimited field
+        let truncated = base64::engine::general_purpose::STANDARD_NO_PAD.encode([0x0a, 0x10, 0x01]);
+        assert!(
+            parse_google_migration(&format!("otpauth-migration://offline?data={truncated}"))
+                .is_err()
+        );
+
+        // Unsupported wire type (3 = start group)
+        let bad_wire = base64::engine::general_purpose::STANDARD_NO_PAD.encode([0x1b]);
+        assert!(
+            parse_google_migration(&format!("otpauth-migration://offline?data={bad_wire}"))
+                .is_err()
         );
     }
 }
